@@ -1,0 +1,183 @@
+import os
+import sys
+import json
+import uuid
+from typing import Optional
+from datetime import datetime
+
+
+class ConfigManager:
+    _instance: Optional['ConfigManager'] = None
+
+    def __init__(self):
+        self._config_dir = self._get_config_dir()
+        self._config_path = os.path.join(self._config_dir, 'screen_point_tool_config.json')
+        self._data: dict = {}
+        self._load()
+
+    @staticmethod
+    def _get_config_dir() -> str:
+        if getattr(sys, 'frozen', False):
+            return os.path.dirname(sys.executable)
+
+        cwd = os.getcwd()
+        if os.path.exists(os.path.join(cwd, 'main.py')):
+            return cwd
+
+        if len(sys.argv) > 0:
+            entry_dir = os.path.dirname(os.path.abspath(sys.argv[0]))
+            if os.path.exists(os.path.join(entry_dir, 'main.py')):
+                return entry_dir
+
+        return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    @staticmethod
+    def get_instance() -> 'ConfigManager':
+        if ConfigManager._instance is None:
+            ConfigManager._instance = ConfigManager()
+        return ConfigManager._instance
+
+    def _load(self) -> None:
+        if os.path.exists(self._config_path):
+            try:
+                with open(self._config_path, 'r', encoding='utf-8') as f:
+                    self._data = json.load(f)
+            except (json.JSONDecodeError, IOError):
+                self._data = self._get_default_config()
+        else:
+            self._data = self._get_default_config()
+        self._ensure_default_group()
+
+    def _get_default_config(self) -> dict:
+        default_group_id = str(uuid.uuid4())
+        return {
+            'app_version': '1.0',
+            'groups': [
+                {
+                    'id': default_group_id,
+                    'name': '默认分组',
+                    'order': 0
+                }
+            ],
+            'points': [],
+            'settings': {
+                'window_topmost': True,
+                'theme': 'dark',
+                'window_x': None,
+                'window_y': None,
+                'shortcuts': {
+                    'toggle_tracker': 'F6',
+                    'collect_point': 'Ctrl+Shift+C, 鼠标左键',
+                    'toggle_menu': 'F7'
+                },
+                'point_style': {
+                    'type': 'scope',
+                    'size': 10,
+                    'color': '#1de22c',
+                    'line_width': 2,
+                    'alpha': 1.0
+                }
+            }
+        }
+
+    def _ensure_default_group(self) -> None:
+        if not self._data.get('groups'):
+            self._data['groups'] = self._get_default_config()['groups']
+            self.save()
+
+    def save(self) -> None:
+        try:
+            with open(self._config_path, 'w', encoding='utf-8') as f:
+                json.dump(self._data, f, ensure_ascii=False, indent=2)
+        except IOError as e:
+            print(f'[ConfigManager] 保存失败: {e}')
+
+    def get_groups(self) -> list:
+        return self._data.get('groups', [])
+
+    def add_group(self, name: str) -> dict:
+        group_id = str(uuid.uuid4())
+        order = len(self._data.get('groups', []))
+        group = {
+            'id': group_id,
+            'name': name,
+            'order': order
+        }
+        self._data.setdefault('groups', []).append(group)
+        self.save()
+        return group
+
+    def delete_group(self, group_id: str) -> None:
+        self._data['groups'] = [g for g in self._data.get('groups', []) if g['id'] != group_id]
+        self._data['points'] = [p for p in self._data.get('points', []) if p.get('group_id') != group_id]
+        self.save()
+
+    def rename_group(self, group_id: str, new_name: str) -> None:
+        for group in self._data.get('groups', []):
+            if group['id'] == group_id:
+                group['name'] = new_name
+                break
+        self.save()
+
+    def get_points(self, group_id: Optional[str] = None) -> list:
+        points = self._data.get('points', [])
+        if group_id:
+            return [p for p in points if p.get('group_id') == group_id]
+        return points
+
+    def add_point(self, name: str, x: int, y: int, screen_index: int,
+                  screen_name: str, screen_width: int, screen_height: int,
+                  group_id: Optional[str] = None) -> dict:
+        if not group_id:
+            groups = self._data.get('groups', [])
+            group_id = groups[0]['id'] if groups else None
+
+        point_id = str(uuid.uuid4())
+        x_percent = round(x / screen_width, 4) if screen_width > 0 else 0
+        y_percent = round(y / screen_height, 4) if screen_height > 0 else 0
+
+        point = {
+            'id': point_id,
+            'name': name,
+            'group_id': group_id,
+            'x': x,
+            'y': y,
+            'x_percent': x_percent,
+            'y_percent': y_percent,
+            'screen_index': screen_index,
+            'screen_name': screen_name,
+            'screen_width': screen_width,
+            'screen_height': screen_height,
+            'visible': True,
+            'label_offset_x': 0,
+            'label_offset_y': 0,
+            'created_at': datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+        }
+        self._data.setdefault('points', []).append(point)
+        self.save()
+        return point
+
+    def update_point(self, point_id: str, updates: dict) -> None:
+        for point in self._data.get('points', []):
+            if point['id'] == point_id:
+                point.update(updates)
+                break
+        self.save()
+
+    def delete_point(self, point_id: str) -> None:
+        self._data['points'] = [p for p in self._data.get('points', []) if p['id'] != point_id]
+        self.save()
+
+    def get_settings(self) -> dict:
+        return self._data.get('settings', {})
+
+    def update_settings(self, updates: dict) -> None:
+        self._data.setdefault('settings', {}).update(updates)
+        self.save()
+
+    def get_default_group_id(self) -> Optional[str]:
+        groups = self._data.get('groups', [])
+        return groups[0]['id'] if groups else None
+
+    def get_version(self) -> str:
+        return self._data.get('app_version', '1.0')
