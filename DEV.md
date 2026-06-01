@@ -51,7 +51,7 @@ py -3 --version
 
 ```powershell
 # 进入项目根目录
-cd e:\MyWorkspace\screen-point-tool
+cd path\to\screen-point-tool
 
 # 安装依赖
 py -3 -m pip install -r requirements.txt
