@@ -153,6 +153,9 @@ py -3 -m nuitka --standalone --onefile --windows-disable-console --output-filena
 | `point_label.py` | 屏幕常驻十字准星（含空心十字交互） | `PointLabel` |
 | `bookmark_manager.py` | 收藏面板 UI、分组筛选、点位高亮 | `BookmarkManager` |
 | `main_window.py` | 无边框主工具栏 UI、强制置顶、连点状态显示 | `MainWindow` |
+| `vision.py` | ROI 抓屏（GDI BitBlt + DIB）与文字形状特征提取，无第三方依赖 | `ScreenGrabber`, `TextProbe`, `profile_similarity` |
+| `signup_clicker.py` | 报名连点引擎：锁定鼠标、点前文字校验、文字变更即停、判定日志 | `SignupClicker` |
+| `signup_ui.py` | 锁定效果提示徽标、实时判定日志窗口 | `LockBadge`, `SignupLogWindow` |
 | `main.py` | 模块组装、事件路由、快捷键监听、全局悬停检测、鼠标连点线程 | `App` |
 
 ### 6.2 配置持久化格式

@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<!--
+ * @Description: 双状态界面切换测试页 —— 验证同一固定屏幕坐标在两张截图之间保持不变
+ * @Author: chenjiex
+ * @Date: 2026-11-07
+ * @Version: 1.0
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>双状态切换 · 固定坐标验证</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0c10'/%3E%3Cpath d='M16 7v18M7 16h18' stroke='%2346ffd7' stroke-width='2'/%3E%3C/svg%3E" />
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html, body { height: 100%; }
+
+  body {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    color: #e8e2d6;
+    font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    background: radial-gradient(1200px 620px at 50% -12%, #1c1a24 0%, #0a0a0e 58%, #06060a 100%);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ---------- 顶部控制栏 ---------- */
+  .bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+    padding: 10px 18px;
+    background: linear-gradient(180deg, rgba(30, 26, 21, .97), rgba(15, 13, 11, .93));
+    border-bottom: 1px solid rgba(200, 162, 74, .26);
+    box-shadow: 0 8px 26px rgba(0, 0, 0, .55);
+    z-index: 10;
+  }
+
+  .brand { display: flex; align-items: baseline; gap: 10px; }
+  .brand h1 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: .05em;
+    color: #f3e5c6;
+  }
+  .brand .sub { font-size: 12px; color: #857c6d; }
+  .dot {
+    width: 8px; height: 8px;
+    align-self: center;
+    border-radius: 50%;
+    background: #c8a24a;
+    box-shadow: 0 0 10px #c8a24a;
+  }
+
+  .controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-left: auto;
+  }
+
+  .field {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    font-size: 12.5px;
+    color: #a89c86;
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid rgba(255, 255, 255, .09);
+    border-radius: 8px;
+  }
+  .field input {
+    width: 58px;
+    padding: 0;
+    font: inherit;
+    font-size: 14px;
+    text-align: right;
+    color: #f7e9c8;
+    background: transparent;
+    border: 0;
+    outline: none;
+  }
+  .field input::-webkit-outer-spin-button,
+  .field input::-webkit-inner-spin-button { opacity: .5; }
+  .field .unit { color: #857c6d; }
+
+  .btn {
+    font: inherit;
+    font-size: 13px;
+    padding: 7px 16px;
+    color: #e7d6ac;
+    cursor: pointer;
+    background: rgba(200, 162, 74, .1);
+    border: 1px solid rgba(200, 162, 74, .45);
+    border-radius: 8px;
+    transition: background .18s, border-color .18s, filter .18s, transform .08s;
+  }
+  .btn:hover { background: rgba(200, 162, 74, .22); border-color: rgba(200, 162, 74, .85); }
+  .btn:active { transform: translateY(1px); }
+  .btn.primary {
+    font-weight: 600;
+    color: #241a05;
+    background: linear-gradient(180deg, #dcb862, #b48b32);
+    border-color: #e8ca7d;
+  }
+  .btn.primary:hover { filter: brightness(1.08); }
+
+  .status {
+    padding: 6px 13px;
+    font-size: 12.5px;
+    white-space: nowrap;
+    border: 1px solid;
+    border-radius: 999px;
+    transition: color .2s, border-color .2s, background .2s;
+  }
+  .status.a { color: #ffd77a; border-color: rgba(255, 215, 122, .45); background: rgba(255, 215, 122, .1); }
+  .status.b { color: #ff9a9a; border-color: rgba(255, 130, 130, .45); background: rgba(255, 80, 80, .12); }
+  .status.wait { color: #8fd6ff; border-color: rgba(143, 214, 255, .42); background: rgba(80, 170, 255, .12); }
+
+  /* ---------- 舞台 ---------- */
+  .viewport { position: relative; flex: 1 1 auto; overflow: hidden; }
+
+  .stage {
+    position: absolute;
+    top: 0; left: 0;
+    width: 1080px;
+    height: 810px;
+    overflow: hidden;
+    background: #05060a;
+    transform-origin: 0 0;
+    border-radius: 3px;
+    box-shadow: 0 20px 70px rgba(0, 0, 0, .8), 0 0 0 1px rgba(200, 162, 74, .28);
+  }
+
+  .layer { position: absolute; inset: 0; transition: opacity .35s ease; }
+  .layer img {
+    display: block;
+    width: 1080px;
+    height: 810px;
+    transform-origin: 0 0;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+  .layer-b { opacity: 0; }
+  .stage.state-b .layer-a { opacity: 0; }
+  .stage.state-b .layer-b { opacity: 1; }
+
+  /* 两态共用的按钮点击区（中心 = 固定坐标），不显示任何标记 */
+  .hotspot {
+    position: absolute;
+    z-index: 5;
+    width: 140px;
+    height: 34px;
+    padding: 0;
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: 5px;
+    transform: translate(-50%, -50%);
+  }
+  .hotspot:focus-visible { outline: 2px solid rgba(70, 255, 215, .7); outline-offset: 2px; }
+
+  /* 提示条 */
+  .toast {
+    position: absolute;
+    left: 50%;
+    bottom: 22px;
+    z-index: 20;
+    padding: 8px 16px;
+    font-size: 13px;
+    color: #f3e5c6;
+    white-space: nowrap;
+    pointer-events: none;
+    background: rgba(12, 10, 8, .9);
+    border: 1px solid rgba(200, 162, 74, .45);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+    opacity: 0;
+    transform: translate(-50%, 12px);
+    transition: opacity .24s ease, transform .24s ease;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  .coord {
+    padding: 5px 10px;
+    font: 12px/1.4 Consolas, "Courier New", monospace;
+    color: #8f8574;
+    white-space: nowrap;
+    border: 1px dashed rgba(200, 162, 74, .3);
+    border-radius: 8px;
+  }
+  .coord b { color: #d9c294; font-weight: 600; }
+</style>
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>双状态界面切换测试</h1>
+      <span class="sub">验证同一固定坐标在两态截图中不发生位移</span>
+    </div>
+
+    <div class="controls">
+      <label class="field">
+        切换延迟
+        <input id="delay" type="number" min="0" max="3600" step="1" value="5" />
+        <span class="unit">秒</span>
+      </label>
+      <button id="startBtn" class="btn primary" type="button">开始</button>
+      <button id="resetBtn" class="btn" type="button">重置</button>
+      <span class="coord">固定坐标 <b id="coordText">752.5, 761.5</b></span>
+      <span id="status" class="status a">状态 A · 报名中 21:03</span>
+    </div>
+  </header>
+
+  <main id="viewport" class="viewport">
+    <div id="stage" class="stage">
+      <!-- 状态 A：报名（第二张截图，默认显示） -->
+      <div class="layer layer-a">
+        <img id="imgA" src="./assets/state-join.jpg" alt="状态 A：报名中" draggable="false" />
+      </div>
+      <!-- 状态 B：取消报名（第一张截图） -->
+      <div class="layer layer-b">
+        <img id="imgB" src="./assets/state-cancel.jpg" alt="状态 B：已报名，可取消报名" draggable="false" />
+      </div>
+
+      <!-- 两态共用点击区，中心即固定坐标（不可见，不叠加任何标记） -->
+      <button id="hotspot" class="hotspot" type="button" aria-label="报名 / 取消报名"></button>
+    </div>
+
+    <div id="toast" class="toast"></div>
+  </main>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ===== 舞台与对齐参数（单位：截图原始像素） ===== */
+  var STAGE_W = 1080;
+  var STAGE_H = 810;
+
+  // 固定坐标：状态 B（取消报名）截图中按钮中心的像素位置
+  var ANCHOR = { x: 752.5, y: 761.5 };
+
+  // 状态 A 截图 → 舞台坐标系的仿射变换（由按钮中心双锚点拟合）
+  // 状态 A 中按钮中心 (806, 750.5) 经变换后 = (752.5, 761.5)
+  var ALIGN = { scale: 1.332, tx: -321.09, ty: -238.17 };
+
+  var viewport = document.getElementById('viewport');
+  var stage = document.getElementById('stage');
+  var imgA = document.getElementById('imgA');
+  var hotspot = document.getElementById('hotspot');
+  var coordText = document.getElementById('coordText');
+  var statusEl = document.getElementById('status');
+  var delayInput = document.getElementById('delay');
+  var startBtn = document.getElementById('startBtn');
+  var resetBtn = document.getElementById('resetBtn');
+  var toastEl = document.getElementById('toast');
+
+  var timerId = null;
+  var tickerId = null;
+  var toastId = null;
+
+  /* ---------- 布局：等比缩放并居中 ---------- */
+  function layout() {
+    var vw = viewport.clientWidth;
+    var vh = viewport.clientHeight;
+    if (!vw || !vh) return;
+    var scale = Math.min(vw / STAGE_W, vh / STAGE_H);
+    var x = (vw - STAGE_W * scale) / 2;
+    var y = (vh - STAGE_H * scale) / 2;
+    stage.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
+  }
+
+  /* ---------- 初始化对齐 ---------- */
+  function initAlign() {
+    imgA.style.transform =
+      'translate(' + ALIGN.tx + 'px,' + ALIGN.ty + 'px) scale(' + ALIGN.scale + ')';
+
+    hotspot.style.left = ANCHOR.x + 'px';
+    hotspot.style.top = ANCHOR.y + 'px';
+
+    coordText.textContent = ANCHOR.x.toFixed(1) + ', ' + ANCHOR.y.toFixed(1);
+  }
+
+  /* ---------- 状态与提示 ---------- */
+  function setStageState(isB) {
+    stage.classList.toggle('state-b', isB);
+    statusEl.className = 'status ' + (isB ? 'b' : 'a');
+    statusEl.textContent = isB ? '状态 B · 已报名 21:20' : '状态 A · 报名中 21:03';
+  }
+
+  function setWaitStatus(left) {
+    statusEl.className = 'status wait';
+    statusEl.textContent = left + 's 后切换到状态 B';
+  }
+
+  function toast(text) {
+    toastEl.textContent = text;
+    toastEl.classList.add('show');
+    clearTimeout(toastId);
+    toastId = setTimeout(function () { toastEl.classList.remove('show'); }, 2400);
+  }
+
+  /* ---------- 定时切换 ---------- */
+  function clearTimers() {
+    if (timerId) { clearTimeout(timerId); timerId = null; }
+    if (tickerId) { clearInterval(tickerId); tickerId = null; }
+  }
+
+  function switchToB() {
+    clearTimers();
+    setStageState(true);
+    toast('已切换到状态 B · 21:20，按钮变更为「取消报名」');
+  }
+
+  function start() {
+    var raw = Number(delayInput.value);
+    var sec = Number.isFinite(raw) ? Math.round(raw) : 5;
+    sec = Math.min(Math.max(sec, 0), 3600);
+    delayInput.value = sec;
+
+    clearTimers();
+    setStageState(false);
+
+    if (sec === 0) {
+      switchToB();
+      return;
+    }
+
+    var left = sec;
+    setWaitStatus(left);
+    toast('已开始计时：' + sec + ' 秒后切换到状态 B');
+
+    tickerId = setInterval(function () {
+      left = Math.max(left - 1, 0);
+      if (left > 0) setWaitStatus(left);
+    }, 1000);
+
+    timerId = setTimeout(switchToB, sec * 1000);
+  }
+
+  function reset() {
+    clearTimers();
+    setStageState(false);
+    toast('已重置为状态 A · 21:03');
+  }
+
+  /* ---------- 事件绑定 ---------- */
+  startBtn.addEventListener('click', start);
+  resetBtn.addEventListener('click', reset);
+
+  delayInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') start();
+  });
+
+  hotspot.addEventListener('click', function () {
+    var isB = stage.classList.contains('state-b');
+    toast(
+      '点击固定坐标 (' + ANCHOR.x.toFixed(1) + ', ' + ANCHOR.y.toFixed(1) + ') · ' +
+      (isB ? '状态 B「取消报名」' : '状态 A「报名」')
+    );
+  });
+
+  [imgA, document.getElementById('imgB')].forEach(function (img) {
+    img.addEventListener('error', function () {
+      toast('图片加载失败：' + img.getAttribute('src'));
+    });
+  });
+
+  if (window.ResizeObserver) {
+    new ResizeObserver(layout).observe(viewport);
+  }
+  window.addEventListener('resize', layout);
+  window.addEventListener('orientationchange', layout);
+
+  /* ---------- 启动 ---------- */
+  initAlign();
+  layout();
+  setStageState(false);
+})();
+</script>
+</body>
+</html>

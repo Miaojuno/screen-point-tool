@@ -87,6 +87,16 @@ class ConfigManager:
                     'start_key': 'F8',
                     'stop_key': 'F9',
                     'interval': 100
+                },
+                'signup_clicker': {
+                    'sample_key': 'Ctrl+F10',
+                    'start_key': 'F10',
+                    'stop_key': 'F11',
+                    'interval': 100,
+                    'similarity': 0.75,
+                    'roi_w': 150,
+                    'roi_h': 44,
+                    'baseline': None
                 }
             }
         }
