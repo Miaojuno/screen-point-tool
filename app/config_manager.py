@@ -37,6 +37,8 @@ class ConfigManager:
             ConfigManager._instance = ConfigManager()
         return ConfigManager._instance
 
+    CURRENT_VERSION = '1.1'
+
     def _load(self) -> None:
         if os.path.exists(self._config_path):
             try:
@@ -46,12 +48,16 @@ class ConfigManager:
                 self._data = self._get_default_config()
         else:
             self._data = self._get_default_config()
+        # Sync version to current
+        if self._data.get('app_version') != self.CURRENT_VERSION:
+            self._data['app_version'] = self.CURRENT_VERSION
+            self.save()
         self._ensure_default_group()
 
     def _get_default_config(self) -> dict:
         default_group_id = str(uuid.uuid4())
         return {
-            'app_version': '1.0',
+            'app_version': '1.1',
             'groups': [
                 {
                     'id': default_group_id,
@@ -76,6 +82,11 @@ class ConfigManager:
                     'color': '#1de22c',
                     'line_width': 2,
                     'alpha': 1.0
+                },
+                'auto_click': {
+                    'start_key': 'F8',
+                    'stop_key': 'F9',
+                    'interval': 100
                 }
             }
         }
@@ -180,4 +191,4 @@ class ConfigManager:
         return groups[0]['id'] if groups else None
 
     def get_version(self) -> str:
-        return self._data.get('app_version', '1.0')
+        return self._data.get('app_version', self.CURRENT_VERSION)

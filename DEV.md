@@ -2,7 +2,7 @@
 
 ## 一、项目概述
 
-本项目是一个 Windows 桌面小工具，基于 Python 3.10+ 和 tkinter 构建，使用 PyInstaller 打包为单文件 exe。核心功能包括屏幕坐标实时定位、坐标收藏、多显示器支持、点位分组与快捷键自定义。
+本项目是一个 Windows 桌面小工具，基于 Python 3.10+ 和 tkinter 构建，使用 PyInstaller 打包为单文件 exe。核心功能包括屏幕坐标实时定位、坐标收藏、多显示器支持、点位分组、快捷键自定义与鼠标连点。
 
 ## 二、技术栈
 
@@ -152,8 +152,8 @@ py -3 -m nuitka --standalone --onefile --windows-disable-console --output-filena
 | `mask.py` | 定位时全屏半透明蒙罩，防止点击穿透 | `MaskOverlay` |
 | `point_label.py` | 屏幕常驻十字准星（含空心十字交互） | `PointLabel` |
 | `bookmark_manager.py` | 收藏面板 UI、分组筛选、点位高亮 | `BookmarkManager` |
-| `main_window.py` | 无边框主工具栏 UI、强制置顶 | `MainWindow` |
-| `main.py` | 模块组装、事件路由、快捷键监听、全局悬停检测 | `App` |
+| `main_window.py` | 无边框主工具栏 UI、强制置顶、连点状态显示 | `MainWindow` |
+| `main.py` | 模块组装、事件路由、快捷键监听、全局悬停检测、鼠标连点线程 | `App` |
 
 ### 6.2 配置持久化格式
 

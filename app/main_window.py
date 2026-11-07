@@ -36,7 +36,7 @@ class Tooltip:
 class MainWindow:
     def __init__(self, on_toggle_tracker=None, on_toggle_bookmark=None,
                  on_settings=None, on_move=None,
-                 on_exit=None, initial_pos=None, version='1.0'):
+                 on_exit=None, initial_pos=None, version='1.1'):
         self.on_toggle_tracker = on_toggle_tracker
         self.on_toggle_bookmark = on_toggle_bookmark
         self.on_settings = on_settings
@@ -89,6 +89,9 @@ class MainWindow:
             padx=6
         )
         self.title_label.pack(side=tk.LEFT, fill=tk.Y)
+
+        self._original_title = f' 屏幕坐标定位工具 v{self.version} '
+        self._auto_click_title = ' ⚡ 连点中 '
 
         btn_style = {
             'bg': '#333333', 'fg': '#cccccc', 'font': ('Arial', 12),
@@ -209,6 +212,12 @@ class MainWindow:
         self._tracker_active = active
         color = '#4fc3f7' if active else '#cccccc'
         self.tracker_btn.config(fg=color)
+
+    def set_auto_click_active(self, active: bool):
+        if active:
+            self.title_label.config(text=self._auto_click_title, fg='#1de22c')
+        else:
+            self.title_label.config(text=self._original_title, fg='#ffffff')
 
     def get_dropdown_frame(self):
         return self.dropdown_frame

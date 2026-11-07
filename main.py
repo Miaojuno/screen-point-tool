@@ -91,6 +91,11 @@ class App:
         self._mouse_listener = None
         self._setup_hotkeys()
 
+        # Auto-click state
+        self._auto_click_active = False
+        self._auto_click_thread = None
+        self._auto_click_stop_event = threading.Event()
+
     def _load_labels(self):
         for pt in self.cfg.get_points():
             if pt.get('visible', True):
@@ -149,7 +154,38 @@ class App:
             self._hotkey_listener.stop()
         if self._mouse_listener:
             self._mouse_listener.stop()
+        self._stop_auto_click()
         self.mask.destroy()
+
+    def _start_auto_click(self):
+        if self._auto_click_active:
+            return
+        self._auto_click_active = True
+        self._auto_click_stop_event.clear()
+        self.main_win.set_auto_click_active(True)
+
+        auto_click_cfg = self.cfg.get_settings().get('auto_click', {})
+        interval_ms = auto_click_cfg.get('interval', 100)
+
+        def click_loop():
+            while not self._auto_click_stop_event.is_set():
+                try:
+                    # Perform mouse click at current position
+                    ctypes.windll.user32.mouse_event(2, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTDOWN
+                    ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTUP
+                except Exception:
+                    pass
+                self._auto_click_stop_event.wait(interval_ms / 1000.0)
+
+        self._auto_click_thread = threading.Thread(target=click_loop, daemon=True)
+        self._auto_click_thread.start()
+
+    def _stop_auto_click(self):
+        if not self._auto_click_active:
+            return
+        self._auto_click_active = False
+        self._auto_click_stop_event.set()
+        self.main_win.set_auto_click_active(False)
 
     def _start_global_hover_check(self):
         self._hover_check_id = self.main_win.root.after(50, self._global_hover_check)
@@ -284,7 +320,7 @@ class App:
 
         win = tk.Toplevel(self.main_win.root)
         win.title('设置')
-        win.geometry('420x460')
+        win.geometry('420x560')
         win.configure(bg='#16162a')
         win.attributes('-topmost', True)
         win.transient(self.main_win.root)
@@ -429,6 +465,66 @@ class App:
         color_var.trace_add('write', on_color_change)
         color_entry.bind('<KeyRelease>', apply_preview)
 
+        # Auto-click section
+        auto_click_cfg = self.cfg.get_settings().get('auto_click', {})
+
+        tk.Label(
+            scroll_frame, text='鼠标连点',
+            bg='#16162a', fg='#e8e8f0',
+            font=('Microsoft YaHei', 11, 'bold')
+        ).pack(anchor='w', pady=(12, 4), padx=12)
+
+        # Auto-click start key
+        row_ac_start = tk.Frame(scroll_frame, bg='#16162a')
+        row_ac_start.pack(fill=tk.X, pady=3, padx=12)
+        tk.Label(
+            row_ac_start, text='开启连点热键：', bg='#16162a', fg='#a0a0b8',
+            font=('Microsoft YaHei', 9), width=16, anchor='e'
+        ).pack(side=tk.LEFT)
+        ac_start_entry = tk.Entry(
+            row_ac_start, bg='#1e1e3a', fg='#e8e8f0',
+            insertbackground='#e8e8f0',
+            font=('Consolas', 9), width=24,
+            relief='flat', highlightthickness=1,
+            highlightcolor='#2a2a50', highlightbackground='#2a2a50'
+        )
+        ac_start_entry.pack(side=tk.LEFT, padx=4)
+        ac_start_entry.insert(0, auto_click_cfg.get('start_key', 'F8'))
+
+        # Auto-click stop key
+        row_ac_stop = tk.Frame(scroll_frame, bg='#16162a')
+        row_ac_stop.pack(fill=tk.X, pady=3, padx=12)
+        tk.Label(
+            row_ac_stop, text='关闭连点热键：', bg='#16162a', fg='#a0a0b8',
+            font=('Microsoft YaHei', 9), width=16, anchor='e'
+        ).pack(side=tk.LEFT)
+        ac_stop_entry = tk.Entry(
+            row_ac_stop, bg='#1e1e3a', fg='#e8e8f0',
+            insertbackground='#e8e8f0',
+            font=('Consolas', 9), width=24,
+            relief='flat', highlightthickness=1,
+            highlightcolor='#2a2a50', highlightbackground='#2a2a50'
+        )
+        ac_stop_entry.pack(side=tk.LEFT, padx=4)
+        ac_stop_entry.insert(0, auto_click_cfg.get('stop_key', 'F9'))
+
+        # Auto-click interval input
+        row_ac_interval = tk.Frame(scroll_frame, bg='#16162a')
+        row_ac_interval.pack(fill=tk.X, pady=3, padx=12)
+        tk.Label(
+            row_ac_interval, text='连点间隔(ms)：', bg='#16162a', fg='#a0a0b8',
+            font=('Microsoft YaHei', 9), width=16, anchor='e'
+        ).pack(side=tk.LEFT)
+        ac_interval_entry = tk.Entry(
+            row_ac_interval, bg='#1e1e3a', fg='#e8e8f0',
+            insertbackground='#e8e8f0',
+            font=('Consolas', 9), width=24,
+            relief='flat', highlightthickness=1,
+            highlightcolor='#2a2a50', highlightbackground='#2a2a50'
+        )
+        ac_interval_entry.pack(side=tk.LEFT, padx=4)
+        ac_interval_entry.insert(0, str(auto_click_cfg.get('interval', 100)))
+
         btn_frame = tk.Frame(scroll_frame, bg='#16162a')
         btn_frame.pack(fill=tk.X, pady=(12, 8), padx=12)
 
@@ -445,14 +541,24 @@ class App:
                 'line_width': int(var_lw.get()),
                 'alpha': round(float(var_alpha.get()), 2)
             }
+            new_auto_click = {
+                'start_key': ac_start_entry.get().strip(),
+                'stop_key': ac_stop_entry.get().strip(),
+                'interval': int(ac_interval_entry.get().strip() or '100')
+            }
             self.cfg.update_settings({
                 'shortcuts': new_shortcuts,
-                'point_style': new_style
+                'point_style': new_style,
+                'auto_click': new_auto_click
             })
             self.cfg.save()
             self.shortcuts = new_shortcuts
             self.point_style = new_style
             self._setup_hotkeys()
+            # Restart auto-click with new interval if running
+            if self._auto_click_active:
+                self._stop_auto_click()
+                self._start_auto_click()
             win.destroy()
 
         def cancel():
@@ -488,6 +594,21 @@ class App:
                 if vk:
                     self._hotkey_map.setdefault(action, []).append((mods, vk))
 
+        # Register auto-click hotkeys
+        auto_click_cfg = self.cfg.get_settings().get('auto_click', {})
+        start_key_str = auto_click_cfg.get('start_key', 'F8')
+        stop_key_str = auto_click_cfg.get('stop_key', 'F9')
+        if start_key_str:
+            mods, key = parse_hotkey(start_key_str)
+            vk = get_vk_code(key)
+            if vk:
+                self._hotkey_map.setdefault('start_auto_click', []).append((mods, vk))
+        if stop_key_str:
+            mods, key = parse_hotkey(stop_key_str)
+            vk = get_vk_code(key)
+            if vk:
+                self._hotkey_map.setdefault('stop_auto_click', []).append((mods, vk))
+
         if not HAS_PYNPUT:
             self._fallback_hotkey_thread()
             return
@@ -519,6 +640,12 @@ class App:
                                     self.main_win.root.after(0, lambda: self.handle_collect(x, y))
                             elif action == 'toggle_menu':
                                 self.main_win.root.after(0, self.handle_toggle_bookmark)
+                            elif action == 'start_auto_click':
+                                if not self._auto_click_active:
+                                    self.main_win.root.after(0, self._start_auto_click)
+                            elif action == 'stop_auto_click':
+                                if self._auto_click_active:
+                                    self.main_win.root.after(0, self._stop_auto_click)
                             break
             except Exception:
                 pass
@@ -596,6 +723,12 @@ class App:
                                         self.main_win.root.after(0, lambda: self.handle_collect(x, y))
                                 elif action == 'toggle_menu':
                                     self.main_win.root.after(0, self.handle_toggle_bookmark)
+                                elif action == 'start_auto_click':
+                                    if not self._auto_click_active:
+                                        self.main_win.root.after(0, self._start_auto_click)
+                                elif action == 'stop_auto_click':
+                                    if self._auto_click_active:
+                                        self.main_win.root.after(0, self._stop_auto_click)
                             prev_states[(action, mods, vk)] = matched
                 except Exception:
                     pass
