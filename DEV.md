@@ -155,7 +155,9 @@ py -3 -m nuitka --standalone --onefile --windows-disable-console --output-filena
 | `main_window.py` | 无边框主工具栏 UI、强制置顶、连点状态显示 | `MainWindow` |
 | `vision.py` | ROI 抓屏（GDI BitBlt + DIB）与文字形状特征提取，无第三方依赖 | `ScreenGrabber`, `TextProbe`, `profile_similarity` |
 | `signup_clicker.py` | 报名连点引擎：锁定鼠标、点前文字校验、文字变更即停、判定日志 | `SignupClicker` |
-| `signup_ui.py` | 锁定效果提示徽标、实时判定日志窗口 | `LockBadge`, `SignupLogWindow` |
+| `signup_ui.py` | 锁定效果提示徽标、实时判定日志窗口、取样框预览 | `LockBadge`, `SignupLogWindow`, `RoiPreview` |
+| `wininput.py` | SendInput 鼠标注入、窗口标题查询（两个连点功能共用） | `send_left_click`, `foreground_window_title` |
+| `declare_clicker.py` | 宣战连点引擎：连点「确认宣战」、弹框检测、自动点「是」 | `DeclareClicker` |
 | `main.py` | 模块组装、事件路由、快捷键监听、全局悬停检测、鼠标连点线程 | `App` |
 
 ### 6.2 配置持久化格式

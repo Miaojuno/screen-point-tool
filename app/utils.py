@@ -30,6 +30,40 @@ def move_mouse(x: int, y: int) -> None:
     ctypes.windll.user32.SetCursorPos(x, y)
 
 
+def get_ui_scale() -> float:
+    """当前系统 DPI 缩放系数（96 DPI = 1.0）。
+
+    进程开启 Per-Monitor DPI 感知后，Tk 全部改用物理像素布局，
+    字体/控件会按系统缩放（如 150%）变大，但 geometry 写死的窗口
+    尺寸不会自动跟着变——必须用本系数放大，否则右侧内容被裁剪
+    （表现为主工具条的设置/退出按钮"消失"）。
+    """
+    try:
+        user32 = ctypes.windll.user32
+        try:
+            dpi = user32.GetDpiForSystem()
+            if dpi:
+                return dpi / 96.0
+        except AttributeError:
+            pass
+        hdc = user32.GetDC(0)
+        try:
+            dpi = ctypes.windll.gdi32.GetDeviceCaps(hdc, 88)  # LOGPIXELSY
+        finally:
+            user32.ReleaseDC(0, hdc)
+        return dpi / 96.0 if dpi else 1.0
+    except Exception:
+        return 1.0
+
+
+def ui_scale(*values):
+    """按 DPI 缩放系数放大像素尺寸；多参数时返回元组。"""
+    factor = get_ui_scale()
+    if len(values) == 1:
+        return int(round(values[0] * factor))
+    return tuple(int(round(v * factor)) for v in values)
+
+
 def get_screen_info():
     user32 = ctypes.windll.user32
     screens = []

@@ -1,20 +1,49 @@
 import ctypes
+import sys
 import tkinter as tk
+import traceback
 from tkinter import ttk, simpledialog, messagebox
 import threading
 import time
 
-# Set DPI awareness so GetCursorPos and tkinter geometry use the same physical pixels
-try:
-    # Windows 10 1703+ (Per-Monitor DPI Aware v2)
-    ctypes.windll.user32.SetProcessDpiAwarenessContext(-4)
-except (AttributeError, OSError):
+
+def _set_dpi_aware() -> bool:
+    """让整个进程使用"物理像素"坐标系：GetCursorPos / SetCursorPos / BitBlt / Tk 全部一致。
+
+    关键坑：SetProcessDpiAwarenessContext 的参数是指针大小的句柄，必须显式声明
+    argtypes=[c_void_p]。直接传 -4 会被 ctypes 按 32 位 int 截断，调用返回 FALSE
+    （不抛异常，try/except 根本发现不了）。实测失败后进程处于 DPI-unaware 状态，
+    系统会把 SetCursorPos 的坐标按屏幕缩放比例（如 125%）放大——表现为
+    "抓屏采样在按钮上、点击却偏到别处"，而且所有连点功能都会中招。
+    """
+    u32 = ctypes.WinDLL('user32')
     try:
-        # Windows 8.1+
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        fn = u32.SetProcessDpiAwarenessContext
+        fn.argtypes = [ctypes.c_void_p]
+        fn.restype = ctypes.c_bool
+        if fn(ctypes.c_void_p(-4)):          # PER_MONITOR_AWARE_V2
+            return True
+    except AttributeError:
+        pass
+    try:
+        sh = ctypes.WinDLL('shcore')
+        sh.SetProcessDpiAwareness.argtypes = [ctypes.c_int]
+        sh.SetProcessDpiAwareness.restype = ctypes.HRESULT
+        if sh.SetProcessDpiAwareness(2) == 0:   # PER_MONITOR_DPI_AWARE
+            return True
     except (AttributeError, OSError):
-        # Windows Vista+
-        ctypes.windll.user32.SetProcessDPIAware()
+        pass
+    try:
+        if u32.SetProcessDPIAware():
+            return True
+    except Exception:
+        pass
+    return False
+
+
+if not _set_dpi_aware():
+    print('[警告] DPI 感知设置失败：屏幕缩放非 100% 时，点击坐标会出现系统性偏移',
+          file=sys.stderr)
 
 try:
     from pynput import keyboard
@@ -28,10 +57,12 @@ from app.bookmark_manager import BookmarkManager
 from app.point_label import PointLabel
 from app.config_manager import ConfigManager
 from app.mask import MaskWindow
+from app.declare_clicker import DeclareClicker
 from app.signup_clicker import SignupClicker
 from app.signup_ui import LockBadge, RoiPreview, SignupLogWindow
 from app.utils import (get_mouse_pos, get_screen_at, parse_hotkey,
-                       get_vk_code, is_key_pressed, set_window_topmost)
+                       get_vk_code, is_key_pressed, set_window_topmost,
+                       ui_scale)
 
 MOUSE_BTN_MAP = {
     '鼠标右键': 'right',
@@ -84,6 +115,7 @@ class App:
         self.bookmark_mgr.show()
 
         self.labels: dict[str, PointLabel] = {}
+        self._migrate_point_coords()
         self._load_labels()
 
         self._hover_check_id = None
@@ -110,10 +142,86 @@ class App:
             on_run_stop=self._on_signup_run_stop
         )
 
+        # 宣战连点（连点「确认宣战」→ 上方出现弹框后自动点「是」）
+        self._declare_badge = None
+        self.declare_log = SignupLogWindow(self.main_win.root, title='宣战连点日志')
+        self.declare_clicker = DeclareClicker(
+            get_config=self._get_declare_config,
+            emit=self.declare_log.append,
+            dispatch=lambda fn: self.main_win.root.after(0, fn),
+            on_run_start=self._on_declare_run_start,
+            on_run_stop=self._on_declare_run_stop
+        )
+
+        self._install_error_hook()
+
+    def _install_error_hook(self):
+        """把未捕获异常写进连点日志窗口，避免只在控制台一闪而过。"""
+
+        def handle(exc_type, exc, tb):
+            try:
+                text = ''.join(traceback.format_exception(exc_type, exc, tb)).strip()
+            except Exception:
+                text = f'{exc_type} {exc}'
+            one_line = ' | '.join(ln.strip() for ln in text.splitlines() if ln.strip())
+            for log in (self.signup_log, self.declare_log):
+                try:
+                    log.append('stop', f'⚠ 内部异常：{one_line}')
+                except Exception:
+                    pass
+            try:
+                sys.stderr.write(text + '\n')
+            except Exception:
+                pass
+
+        sys.excepthook = handle
+        try:
+            self.main_win.root.report_callback_exception = handle
+        except Exception:
+            pass
+
     def _load_labels(self):
         for pt in self.cfg.get_points():
             if pt.get('visible', True):
                 self._create_label(pt)
+
+    def _migrate_point_coords(self):
+        """把历史点位坐标换算到当前（物理）屏幕坐标系。
+
+        早期版本进程实际处于 DPI-unaware 状态，点位是在"被系统缩放过的逻辑
+        坐标系"里记录的（screen_width 就是当时的逻辑宽度）。修复 DPI 感知后
+        程序改用物理像素，这里按「当前屏宽 ÷ 记录时屏宽」整体换算一次，
+        点位仍然落在原来的物理位置上；分辨率变化后再次启动也会自动适配。
+        """
+        try:
+            cur_w = ctypes.windll.user32.GetSystemMetrics(0)
+            cur_h = ctypes.windll.user32.GetSystemMetrics(1)
+        except Exception:
+            return
+        if cur_w <= 0 or cur_h <= 0:
+            return
+        changed = False
+        for pt in self.cfg.get_points():
+            sw = pt.get('screen_width') or 0
+            sh = pt.get('screen_height') or 0
+            if sw <= 0 or sh <= 0:
+                continue
+            if abs(sw - cur_w) <= max(4, cur_w // 100):
+                pt['screen_width'] = cur_w
+                pt['screen_height'] = cur_h
+                continue
+            kx = cur_w / float(sw)
+            ky = cur_h / float(sh)
+            pt['x'] = int(round(pt.get('x', 0) * kx))
+            pt['y'] = int(round(pt.get('y', 0) * ky))
+            pt['screen_width'] = cur_w
+            pt['screen_height'] = cur_h
+            changed = True
+        if changed:
+            try:
+                self.cfg.save()
+            except Exception:
+                pass
 
     def _create_label(self, pt):
         lbl = PointLabel(
@@ -173,6 +281,10 @@ class App:
         if self._signup_badge:
             self._signup_badge.close()
             self._signup_badge = None
+        self.declare_clicker.dispose()
+        if self._declare_badge:
+            self._declare_badge.close()
+            self._declare_badge = None
         self.roi_preview.destroy()
         self.mask.destroy()
 
@@ -211,40 +323,22 @@ class App:
     def _get_signup_config(self) -> dict:
         return self.cfg.get_settings().get('signup_clicker') or {}
 
-    def handle_signup_sample(self):
-        """把鼠标当前所在位置的按钮文字形状采为基准并持久化。"""
-        x, y = get_mouse_pos()
-        self.signup_log.show((x, y))
-        self.signup_log.set_status('取样中…', '#ffb45c')
-        # 预览框先收起，避免被抓进取样画面
-        self.roi_preview.hide()
-        base = self.signup_clicker.sample(x, y)
-
-        cfg = self._get_signup_config()
-        w = int((base or {}).get('roi_w') or cfg.get('roi_w', 150))
-        h = int((base or {}).get('roi_h') or cfg.get('roi_h', 44))
-        # 取样结束后闪现取样范围，方便判断框得是否合理
-        self.roi_preview.flash(x, y, w, h)
-
-        if not base:
-            self.signup_log.set_status('取样失败，请查看日志', '#ff5f5f')
-            return
-
-        block = dict(cfg)
-        block['baseline'] = base
-        self.cfg.update_settings({'signup_clicker': block})
-        self.signup_log.set_status(
-            f'基准已保存：文字宽 {base["width"]}px / 高 {base["height"]}px，可以开始连点', '#1de22c'
-        )
-
     def handle_signup_start(self):
         x, y = get_mouse_pos()
         if self.signup_clicker.is_running:
             return
-        self.roi_preview.hide()          # 启动前的校验抓屏不能被预览框污染
+        if self.declare_clicker.is_running:
+            self.signup_log.set_status('宣战连点正在运行，请先停止它', '#ff5f5f')
+            self.signup_clicker.emit('warn', '宣战连点正在运行，已忽略本次报名连点启动')
+            return
+        self.roi_preview.hide()          # 取样抓屏不能被预览框污染
         self.signup_log.show((x, y))
         if not self.signup_clicker.start(x, y):
             self.signup_log.set_status('启动失败，请查看日志', '#ff5f5f')
+            return
+        cfg = self._get_signup_config()
+        # 取样完成后闪现取样范围，方便确认框得合不合理（分层窗口不会被抓进画面）
+        self.roi_preview.flash(x, y, int(cfg.get('roi_w', 150)), int(cfg.get('roi_h', 44)))
 
     def handle_signup_stop(self):
         if self.signup_clicker.stop('手动停止'):
@@ -256,13 +350,8 @@ class App:
         self._signup_badge = LockBadge(
             self.main_win.root, x, y, snapshot_provider=snapshot_provider
         )
-        if self.signup_clicker.auto_baseline_used:
-            self.signup_log.set_status(
-                '⚠ 未取样基准，已按当前画面判定 —— 若此刻不是「报名」请立即按停止热键',
-                '#ffb45c'
-            )
-        else:
-            self.signup_log.set_status('运行中：每次点击前判定「报名」', '#1de22c')
+        self.signup_log.set_status(
+            '运行中：已按当前位置取样，每次点击前判定「报名」（Esc 停止）', '#1de22c')
 
     def _on_signup_run_stop(self):
         if self._signup_badge:
@@ -271,6 +360,48 @@ class App:
         snap = self.signup_clicker.snapshot()
         self.signup_log.set_status(
             f'已停止：共点击 {snap.get("clicks", 0)} 次（详见日志）', '#ffb45c'
+        )
+
+    # ------------------------------------------------------------- 宣战连点
+
+    def _get_declare_config(self) -> dict:
+        return self.cfg.get_settings().get('declare_clicker') or {}
+
+    def handle_declare_start(self):
+        """取样 + 开始：鼠标在哪就取哪儿，一步完成。"""
+        if self.declare_clicker.is_running:
+            return
+        if self.signup_clicker.is_running:
+            self.declare_log.set_status('报名连点正在运行，请先停止它', '#ff5f5f')
+            self.declare_clicker.emit('warn', '报名连点正在运行，已忽略本次宣战连点启动')
+            return
+        x, y = get_mouse_pos()
+        self.declare_log.show((x, y))
+        self.declare_log.set_status('取样并启动中…', '#ffb45c')
+        if not self.declare_clicker.start(x, y):
+            self.declare_log.set_status('启动失败，请查看日志', '#ff5f5f')
+
+    def handle_declare_stop(self):
+        if self.declare_clicker.is_running:
+            self.declare_clicker.stop('手动停止')
+            self.declare_log.set_status('手动停止中…', '#ffb45c')
+
+    def _on_declare_run_start(self, x, y, snapshot_provider):
+        if self._declare_badge:
+            self._declare_badge.close()
+        self._declare_badge = LockBadge(
+            self.main_win.root, x, y, snapshot_provider=snapshot_provider,
+            title='宣战连点 · 等待弹框'
+        )
+        self.declare_log.set_status('运行中：连点「确认宣战」，等待确认弹框', '#1de22c')
+
+    def _on_declare_run_stop(self):
+        if self._declare_badge:
+            self._declare_badge.close()
+            self._declare_badge = None
+        snap = self.declare_clicker.snapshot()
+        self.declare_log.set_status(
+            f'已结束：连点 {snap.get("clicks", 0)} 次（详见日志）', '#ffb45c'
         )
 
     def _start_global_hover_check(self):
@@ -406,7 +537,7 @@ class App:
 
         win = tk.Toplevel(self.main_win.root)
         win.title('设置')
-        win.geometry('420x640')
+        win.geometry(f'{ui_scale(420)}x{ui_scale(640)}')
         win.configure(bg='#16162a')
         win.attributes('-topmost', True)
         win.transient(self.main_win.root)
@@ -419,7 +550,7 @@ class App:
             '<Configure>',
             lambda e: canvas.configure(scrollregion=canvas.bbox('all'))
         )
-        canvas.create_window((0, 0), window=scroll_frame, anchor='nw', width=400)
+        canvas.create_window((0, 0), window=scroll_frame, anchor='nw', width=ui_scale(400))
         canvas.configure(yscrollcommand=scrollbar.set)
 
         canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -626,8 +757,8 @@ class App:
 
         tk.Label(
             scroll_frame,
-            text='鼠标移到按钮上 → 取样热键保存「报名」基准 → 开始热键锁定并连点；'
-                 '只有判定为「报名」时才点击，文字变化立即停止。',
+            text='鼠标移到「报名」按钮上按开始热键即可：当场取样并锁定连点；'
+                 '只有判定为「报名」时才点击，文字变化立即停止（停止按 Esc）。',
             bg='#16162a', fg='#a0a0b8',
             font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
         ).pack(anchor='w', pady=(0, 4), padx=12)
@@ -650,9 +781,7 @@ class App:
             ent.insert(0, str(default_val))
             return ent
 
-        sc_sample = make_text_row('取样基准热键：', signup_cfg.get('sample_key', 'Ctrl+F10'))
-        sc_start = make_text_row('开始连点热键：', signup_cfg.get('start_key', 'F10'))
-        sc_stop = make_text_row('停止连点热键：', signup_cfg.get('stop_key', 'F11'))
+        sc_start = make_text_row('开始热键：', signup_cfg.get('start_key', 'F10'))
         sc_interval = make_text_row('判断间隔(ms)：', signup_cfg.get('interval', 100))
         sc_sim = make_text_row('相似度阈值(0~1)：', signup_cfg.get('similarity', 0.75))
         sc_roi = make_text_row(
@@ -661,11 +790,41 @@ class App:
         )
         tk.Label(
             scroll_frame,
-            text='※ 按取样热键时会在鼠标位置闪现一次取样范围，可据此判断取样框是否合理；'
-                 '尺寸改动后需重新取样才生效。',
+            text='※ 按开始热键即当场取样并开始连点，同时闪现一次取样范围便于确认；'
+                 '停止请按 Esc。尺寸改动后下次按开始热键即生效。',
             bg='#16162a', fg='#5f5f78',
             font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
         ).pack(anchor='w', pady=(0, 4), padx=12)
+
+        # 宣战连点（两段式）section
+        declare_cfg = self.cfg.get_settings().get('declare_clicker', {})
+
+        tk.Label(
+            scroll_frame, text='宣战连点（连点「确认宣战」→ 上方弹框出现后自动点「是」）',
+            bg='#16162a', fg='#e8e8f0',
+            font=('Microsoft YaHei', 11, 'bold')
+        ).pack(anchor='w', pady=(12, 2), padx=12)
+
+        tk.Label(
+            scroll_frame,
+            text='鼠标放到「确认宣战」按钮上按开始热键即可：程序当场取样该按钮，'
+                 '并在按钮上方圈出一条检测带；连点过程中只盯这条带，'
+                 '一出现确认弹框就停止连点、自动找红底「是」点掉，然后结束。',
+            bg='#16162a', fg='#a0a0b8',
+            font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
+        ).pack(anchor='w', pady=(0, 4), padx=12)
+
+        dc_start = make_text_row('开始热键：', declare_cfg.get('start_key', 'Ctrl+F11'))
+        dc_interval = make_text_row('判断间隔(ms)：', declare_cfg.get('interval', 100))
+        dc_blocks = make_text_row('弹框判定格数：', declare_cfg.get('min_blocks', 15))
+        dc_band = make_text_row(
+            '上方检测带(宽x高)：',
+            f"{declare_cfg.get('band_w', 1000)}x{declare_cfg.get('band_h', 420)}"
+        )
+        dc_roi = make_text_row(
+            '按钮取样框(宽x高)：',
+            f"{declare_cfg.get('roi_w', 150)}x{declare_cfg.get('roi_h', 44)}"
+        )
 
         btn_frame = tk.Frame(scroll_frame, bg='#16162a')
         btn_frame.pack(fill=tk.X, pady=(12, 8), padx=12)
@@ -697,22 +856,46 @@ class App:
                 roi_h = max(16, int(roi_parts[1])) if len(roi_parts) > 1 else 44
                 new_signup = dict(self.cfg.get_settings().get('signup_clicker') or {})
                 new_signup.update({
-                    'sample_key': sc_sample.get().strip() or 'Ctrl+F10',
                     'start_key': sc_start.get().strip() or 'F10',
-                    'stop_key': sc_stop.get().strip() or 'F11',
                     'interval': max(20, int(sc_interval.get().strip() or '100')),
                     'similarity': min(0.99, max(0.10, float(sc_sim.get().strip() or '0.75'))),
                     'roi_w': roi_w,
                     'roi_h': roi_h,
                 })
-                new_signup.pop('max_seconds', None)
+                for _k in ('sample_key', 'stop_key', 'baseline', 'max_seconds'):
+                    new_signup.pop(_k, None)
+
+                droi_text = (dc_roi.get().strip().lower()
+                             .replace('*', 'x').replace('×', 'x').replace(' ', ''))
+                droi_parts = [p for p in droi_text.split('x') if p]
+                droi_w = max(40, int(droi_parts[0]))
+                droi_h = max(16, int(droi_parts[1])) if len(droi_parts) > 1 else 44
+                band_text = (dc_band.get().strip().lower()
+                             .replace('*', 'x').replace('×', 'x').replace(' ', ''))
+                band_parts = [p for p in band_text.split('x') if p]
+                band_w = max(200, int(band_parts[0]))
+                band_h = max(120, int(band_parts[1])) if len(band_parts) > 1 else 420
+                new_declare = dict(self.cfg.get_settings().get('declare_clicker') or {})
+                new_declare.update({
+                    'start_key': dc_start.get().strip() or 'Ctrl+F11',
+                    'interval': max(20, int(dc_interval.get().strip() or '100')),
+                    'min_blocks': max(4, int(dc_blocks.get().strip() or '15')),
+                    'band_w': band_w,
+                    'band_h': band_h,
+                    'roi_w': droi_w,
+                    'roi_h': droi_h,
+                })
+                # 老版本遗留字段，统一清掉
+                for _k in ('sample_a_key', 'sample_b_key', 'stop_key', 'mode',
+                           'patch_threshold', 'baseline_a', 'baseline_b'):
+                    new_declare.pop(_k, None)
             except (ValueError, IndexError):
                 messagebox.showwarning(
                     '参数格式错误',
-                    '报名连点参数填写有误：\n'
+                    '连点参数填写有误：\n'
                     '· 取样框请写成 150x44\n'
                     '· 判断间隔请填整数\n'
-                    '· 相似度阈值请填 0~1 的小数',
+                    '· 相似度/弹框阈值请填 0~1 的小数',
                     parent=win
                 )
                 return
@@ -721,7 +904,8 @@ class App:
                 'shortcuts': new_shortcuts,
                 'point_style': new_style,
                 'auto_click': new_auto_click,
-                'signup_clicker': new_signup
+                'signup_clicker': new_signup,
+                'declare_clicker': new_declare
             })
             self.cfg.save()
             self.shortcuts = new_shortcuts
@@ -784,11 +968,22 @@ class App:
         # Register signup-clicker hotkeys
         signup_cfg = self.cfg.get_settings().get('signup_clicker', {})
         for action, key_name, default_key in (
-            ('sample_signup', 'sample_key', 'Ctrl+F10'),
             ('start_signup', 'start_key', 'F10'),
-            ('stop_signup', 'stop_key', 'F11'),
         ):
             hotkey_str = signup_cfg.get(key_name, default_key)
+            if not hotkey_str:
+                continue
+            mods, key = parse_hotkey(hotkey_str)
+            vk = get_vk_code(key)
+            if vk:
+                self._hotkey_map.setdefault(action, []).append((mods, vk))
+
+        # Register declare-clicker hotkeys
+        declare_cfg = self.cfg.get_settings().get('declare_clicker', {})
+        for action, key_name, default_key in (
+            ('start_declare', 'start_key', 'Ctrl+F11'),
+        ):
+            hotkey_str = declare_cfg.get(key_name, default_key)
             if not hotkey_str:
                 continue
             mods, key = parse_hotkey(hotkey_str)
@@ -816,6 +1011,8 @@ class App:
                         self.main_win.root.after(0, self._stop_tracker)
                     if self.signup_clicker.is_running:
                         self.main_win.root.after(0, self.handle_signup_stop)
+                    if self.declare_clicker.is_running:
+                        self.main_win.root.after(0, self.handle_declare_stop)
                     return
 
                 for action, hotkeys in self._hotkey_map.items():
@@ -835,14 +1032,12 @@ class App:
                             elif action == 'stop_auto_click':
                                 if self._auto_click_active:
                                     self.main_win.root.after(0, self._stop_auto_click)
-                            elif action == 'sample_signup':
-                                self.main_win.root.after(0, self.handle_signup_sample)
                             elif action == 'start_signup':
                                 if not self.signup_clicker.is_running:
                                     self.main_win.root.after(0, self.handle_signup_start)
-                            elif action == 'stop_signup':
-                                if self.signup_clicker.is_running:
-                                    self.main_win.root.after(0, self.handle_signup_stop)
+                            elif action == 'start_declare':
+                                if not self.declare_clicker.is_running:
+                                    self.main_win.root.after(0, self.handle_declare_start)
                             break
             except Exception:
                 pass
@@ -908,6 +1103,8 @@ class App:
                             self.main_win.root.after(0, self._stop_tracker)
                         if self.signup_clicker.is_running:
                             self.main_win.root.after(0, self.handle_signup_stop)
+                        if self.declare_clicker.is_running:
+                            self.main_win.root.after(0, self.handle_declare_stop)
                     esc_was_pressed = esc_pressed
 
                     for action, hotkeys in self._hotkey_map.items():
@@ -929,14 +1126,12 @@ class App:
                                 elif action == 'stop_auto_click':
                                     if self._auto_click_active:
                                         self.main_win.root.after(0, self._stop_auto_click)
-                                elif action == 'sample_signup':
-                                    self.main_win.root.after(0, self.handle_signup_sample)
                                 elif action == 'start_signup':
                                     if not self.signup_clicker.is_running:
                                         self.main_win.root.after(0, self.handle_signup_start)
-                                elif action == 'stop_signup':
-                                    if self.signup_clicker.is_running:
-                                        self.main_win.root.after(0, self.handle_signup_stop)
+                                elif action == 'start_declare':
+                                    if not self.declare_clicker.is_running:
+                                        self.main_win.root.after(0, self.handle_declare_start)
                             prev_states[(action, mods, vk)] = matched
                 except Exception:
                     pass

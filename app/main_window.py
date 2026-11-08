@@ -1,5 +1,5 @@
 import tkinter as tk
-from .utils import set_window_topmost, get_screen_info
+from .utils import set_window_topmost, get_screen_info, ui_scale
 
 
 class Tooltip:
@@ -36,7 +36,7 @@ class Tooltip:
 class MainWindow:
     def __init__(self, on_toggle_tracker=None, on_toggle_bookmark=None,
                  on_settings=None, on_move=None,
-                 on_exit=None, initial_pos=None, version='1.1'):
+                 on_exit=None, initial_pos=None, version='1.2'):
         self.on_toggle_tracker = on_toggle_tracker
         self.on_toggle_bookmark = on_toggle_bookmark
         self.on_settings = on_settings
@@ -51,7 +51,8 @@ class MainWindow:
         self.version = version
 
         x, y = self._resolve_pos(initial_pos)
-        self.root.geometry(f'280x40+{x}+{y}')
+        self._w, self._h = ui_scale(280), ui_scale(40)
+        self.root.geometry(f'{self._w}x{self._h}+{x}+{y}')
 
         self._tracker_active = False
 
@@ -71,8 +72,8 @@ class MainWindow:
                 if s['x'] == 0 and s['y'] == 0:
                     primary = s
                     break
-            cx = primary['x'] + (primary['width'] - 280) // 2
-            cy = primary['y'] + (primary['height'] - 40) // 2
+            cx = primary['x'] + (primary['width'] - ui_scale(280)) // 2
+            cy = primary['y'] + (primary['height'] - ui_scale(40)) // 2
             return cx, cy
         return 100, 100
 
@@ -224,16 +225,16 @@ class MainWindow:
 
     def show_dropdown(self):
         self.dropdown_frame.pack(fill=tk.BOTH, expand=True)
-        self.root.geometry('280x240')
+        self.root.geometry(f'{self._w}x{ui_scale(240)}')
 
     def update_dropdown_height(self, content_height: int):
         if self.dropdown_frame.winfo_ismapped():
-            height = min(600, max(140, 40 + content_height))
-            self.root.geometry(f'280x{height}')
+            height = min(ui_scale(600), max(ui_scale(140), self._h + content_height))
+            self.root.geometry(f'{self._w}x{height}')
 
     def hide_dropdown(self):
         self.dropdown_frame.pack_forget()
-        self.root.geometry('280x40')
+        self.root.geometry(f'{self._w}x{self._h}')
 
     def toggle_dropdown(self):
         if self.dropdown_frame.winfo_ismapped():

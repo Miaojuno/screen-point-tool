@@ -3,7 +3,7 @@ from tkinter import simpledialog
 import threading
 import time
 
-from .utils import get_mouse_pos, get_screen_at
+from .utils import get_mouse_pos, get_screen_at, ui_scale
 
 
 class TrackerWindow:
@@ -108,14 +108,14 @@ class TrackerWindow:
         dlg.configure(bg='#1e1e2f')
         dlg.attributes('-topmost', True)
         dlg.resizable(False, False)
-        dlg.geometry('320x140')
+        dlg.geometry(f'{ui_scale(320)}x{ui_scale(140)}')
 
         # Center dialog on screen
         dlg.update_idletasks()
         sw = dlg.winfo_screenwidth()
         sh = dlg.winfo_screenheight()
-        x = (sw - 320) // 2
-        y = (sh - 140) // 2
+        x = (sw - ui_scale(320)) // 2
+        y = (sh - ui_scale(140)) // 2
         dlg.geometry(f'+{x}+{y}')
 
         tk.Label(

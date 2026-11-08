@@ -12,6 +12,8 @@ from ctypes import wintypes
 from datetime import datetime
 from tkinter import filedialog, ttk
 
+from .utils import ui_scale
+
 user32 = ctypes.WinDLL('user32', use_last_error=True)
 user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.GetWindowLongW.restype = wintypes.LONG
@@ -54,10 +56,12 @@ class LockBadge:
     H = 30
     BG = '#0d0d18'
 
-    def __init__(self, master, x: int, y: int, snapshot_provider=None):
+    def __init__(self, master, x: int, y: int, snapshot_provider=None,
+                 title: str = '鼠标已锁定 · 连点中'):
         self._snapshot = snapshot_provider or (lambda: {})
         self._alive = True
         self._after_id = None
+        self._text = title
 
         self.root = tk.Toplevel(master)
         self.root.overrideredirect(True)
@@ -78,7 +82,7 @@ class LockBadge:
         )
         self._dot = self.canvas.create_oval(10, 11, 20, 21, fill=COLOR_RUN, outline='')
         self._title = self.canvas.create_text(
-            27, self.H // 2, text='鼠标已锁定 · 连点中', anchor='w',
+            27, self.H // 2, text=self._text, anchor='w',
             fill='#e8e8f0', font=('Microsoft YaHei', 9, 'bold')
         )
         self._info = self.canvas.create_text(
@@ -137,22 +141,22 @@ class LockBadge:
 class SignupLogWindow:
     """报名连点日志窗口：逐条记录每次判定的时间戳、相似度与判定结果。"""
 
-    def __init__(self, master):
+    def __init__(self, master, title: str = '报名连点日志'):
         self.master = master
         self._queue = queue.Queue()
         self._alive = True
         self._after_id = None
 
         self.root = tk.Toplevel(master)
-        self.root.title('报名连点日志')
+        self.root.title(title)
         self.root.configure(bg='#12121f')
         self.root.protocol('WM_DELETE_WINDOW', self.hide)
 
-        w, h = 700, 430
+        w, h = ui_scale(700), ui_scale(430)
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
         self.root.geometry(f'{w}x{h}+{max(0, sw - w - 24)}+{max(0, sh - h - 72)}')
-        self.root.minsize(420, 220)
+        self.root.minsize(ui_scale(420), ui_scale(220))
 
         self.status = tk.Label(
             self.root, text='待机 · 按开始热键启动',
@@ -227,9 +231,9 @@ class SignupLogWindow:
     def _place_avoid(self, x: int, y: int) -> None:
         try:
             sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-            w = max(360, min(700, sw - 80))
-            h = max(220, min(430, sh - 160))
-            margin = 24
+            w = max(ui_scale(360), min(ui_scale(700), sw - 80))
+            h = max(ui_scale(220), min(ui_scale(430), sh - 160))
+            margin = ui_scale(24)
             corners = [
                 (margin, margin),
                 (sw - w - margin, margin),
@@ -329,30 +333,37 @@ class RoiPreview:
         self._visible = False
 
     def flash(self, x: int, y: int, w: int, h: int, note: str = '') -> None:
-        """在 (x, y) 中心位置闪现一个 w×h 的范围框。"""
+        """在 (x, y) 中心位置闪现一个 w×h 的范围框。
+
+        边框画在取样范围**外侧**（四周各让出 PAD 像素），这样即使预览窗被
+        意外合成进画面，取样框内部的像素也不会被框线污染。
+        """
+        PAD = 4
         w = max(24, int(w))
         h = max(16, int(h))
         pad_top = 16
         box_top = int(y) - h // 2
         win_top = max(0, box_top - pad_top)
         off = box_top - win_top            # 框在窗口内的纵向偏移
-        win_h = off + h
+        win_w = w + PAD * 2
+        win_h = off + h + PAD * 2
         try:
-            self.canvas.configure(width=w, height=win_h)
+            self.canvas.configure(width=win_w, height=win_h)
             self.canvas.delete('all')
 
-            y0, y1 = off, off + h - 1
-            self.canvas.create_rectangle(1, y0, w - 1, y1,
+            x0, x1 = PAD, PAD + w - 1
+            y0, y1 = off + PAD, off + PAD + h - 1
+            self.canvas.create_rectangle(x0, y0, x1, y1,
                                          outline=COLOR_RUN, width=2)
             tick = min(16, max(6, w // 8))
-            for cx0, cy0, sx, sy in ((1, y0, 1, 1), (w - 1, y0, -1, 1),
-                                     (1, y1, 1, -1), (w - 1, y1, -1, -1)):
+            for cx0, cy0, sx, sy in ((x0, y0, 1, 1), (x1, y0, -1, 1),
+                                     (x0, y1, 1, -1), (x1, y1, -1, -1)):
                 self.canvas.create_line(cx0, cy0, cx0 + sx * tick, cy0,
                                         fill='#8dffa0', width=3)
                 self.canvas.create_line(cx0, cy0, cx0, cy0 + sy * tick,
                                         fill='#8dffa0', width=3)
 
-            mx, my = w // 2, off + h // 2
+            mx, my = PAD + w // 2, y0 + h // 2
             self.canvas.create_line(mx - 7, my, mx + 7, my, fill='#ffd24a')
             self.canvas.create_line(mx, my - 7, mx, my + 7, fill='#ffd24a')
             self.canvas.create_oval(mx - 2, my - 2, mx + 2, my + 2,
@@ -360,10 +371,10 @@ class RoiPreview:
 
             text = f'{w}×{h}' + (f'  {note}' if note else '')
             ty = 2 if off >= 12 else y0 + 2
-            self.canvas.create_text(4, ty, text=text, anchor='nw',
+            self.canvas.create_text(PAD, ty, text=text, anchor='nw',
                                     fill='#8dffa0', font=('Consolas', 8))
 
-            self.root.geometry(f'{w}x{win_h}+{int(x) - w // 2}+{win_top}')
+            self.root.geometry(f'{win_w}x{win_h}+{int(x) - w // 2 - PAD}+{win_top}')
             self.root.deiconify()
             self.root.attributes('-topmost', True)
             self.root.lift()

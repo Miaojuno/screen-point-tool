@@ -8,6 +8,7 @@
 import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass, field
+from datetime import datetime
 
 user32 = ctypes.WinDLL('user32', use_last_error=True)
 gdi32 = ctypes.WinDLL('gdi32', use_last_error=True)
@@ -232,6 +233,25 @@ class ScreenGrabber:
         if not gdi32.BitBlt(self._hdc_mem, 0, 0, w, h, self._hdc_src, x, y, SRCCOPY):
             return None
         return ctypes.string_at(self._bits, w * h * 4)
+
+    def grab_view(self):
+        """抓取 ROI 并直接返回零拷贝像素视图（整屏分析用）。"""
+        if not self._bits:
+            return None
+        x, y, w, h = self._rect
+        if not gdi32.BitBlt(self._hdc_mem, 0, 0, w, h, self._hdc_src, x, y, SRCCOPY):
+            return None
+        return self.view()
+
+    def view(self):
+        """零拷贝访问 DIB 像素（可直接下标读取），失败返回 None。
+
+        整屏网格分析用它，避免每帧复制十几 MB。
+        """
+        if not self._bits:
+            return None
+        w, h = self._rect[2], self._rect[3]
+        return (ctypes.c_ubyte * (w * h * 4)).from_address(self._bits.value)
 
     def _release_bitmap(self):
         if self._hbmp:
@@ -487,6 +507,200 @@ class TextProbe:
         return frame
 
 
+class ScreenGrid:
+    """整屏粗格网格签名：判断"画面哪一块发生了大幅变化"，用于自动发现弹框。
+
+    每格取样 9 个点取均值，2K 分辨率下约 2600 格；再取"最大连通块"，
+    地图上零散的动画/光效只会形成很小的连通块，不会误判。
+    """
+
+    def __init__(self, block: int = 32):
+        self.block = max(12, int(block))
+
+    def build(self, buf, w: int, h: int):
+        b = self.block
+        gw = (w + b - 1) // b
+        gh = (h + b - 1) // b
+        vals = [0] * (gw * gh)
+        for gy in range(gh):
+            y0 = gy * b
+            y1 = min(h, y0 + b)
+            ym = (y0 + y1) // 2
+            for gx in range(gw):
+                x0 = gx * b
+                x1 = min(w, x0 + b)
+                xm = (x0 + x1) // 2
+                total = 0
+                for yy in (y0, ym, y1 - 1):
+                    base = yy * w
+                    for xx in (x0, xm, x1 - 1):
+                        total += buf[(base + xx) * 4 + 1]
+                vals[gy * gw + gx] = total // 9
+        return gw, gh, vals
+
+    @staticmethod
+    def changed(a, b, thr: int = 20):
+        return [abs(x - y) > thr for x, y in zip(a, b)]
+
+    @staticmethod
+    def largest_cluster(flags, gw: int, gh: int):
+        """返回最大连通块：(格数, gx0, gy0, gx1, gy1, 中位数中心cx, cy)。
+
+        中心用"中位数"而不是包围盒中心：包围盒容易被少量离群块拉偏
+        （比如弹框出现时状态栏文字也变了），用中位数能稳稳落在主体区域上。
+        """
+        seen = [False] * (gw * gh)
+        best = (0, 0, 0, 0, 0, 0, 0)
+        for start in range(gw * gh):
+            if not flags[start] or seen[start]:
+                continue
+            stack = [start]
+            seen[start] = True
+            n = 0
+            gx0 = gy0 = 1 << 30
+            gx1 = gy1 = -1
+            xs = []
+            ys = []
+            while stack:
+                idx = stack.pop()
+                n += 1
+                gx, gy = idx % gw, idx // gw
+                xs.append(gx)
+                ys.append(gy)
+                if gx < gx0:
+                    gx0 = gx
+                if gx > gx1:
+                    gx1 = gx
+                if gy < gy0:
+                    gy0 = gy
+                if gy > gy1:
+                    gy1 = gy
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nx, ny = gx + dx, gy + dy
+                    if 0 <= nx < gw and 0 <= ny < gh:
+                        ni = ny * gw + nx
+                        if flags[ni] and not seen[ni]:
+                            seen[ni] = True
+                            stack.append(ni)
+            if n > best[0]:
+                xs.sort()
+                ys.sort()
+                best = (n, gx0, gy0, gx1, gy1, xs[n // 2], ys[n // 2])
+        return best
+
+
+def find_red_button(buf, w: int, h: int, x0: int, y0: int, x1: int, y1: int,
+                    step: int = 2, min_pixels: int = 120, min_width: int = 18):
+    """在指定区域内找"红色按钮"，返回要点击的中心坐标 (x, y)，找不到返回 None。
+
+    关键点：确认框里「是 / 否」是**并排的一对**同样的红底按钮，而背景地图上的
+    红色地块形状杂乱、尺寸不一。所以判定顺序是：
+      1. 先找"成对且形状相近、水平相邻"的两个红块 → 取左边那个（= 是）；
+      2. 没有成对的，再取形状最像按钮（宽扁、填充率高）的一块；
+      3. 都没有就返回 None，由调用方走兜底逻辑。
+    这样即使搜索范围里混进了红色地图，也不会点到地图上。
+    """
+    x0 = max(0, int(x0))
+    y0 = max(0, int(y0))
+    x1 = min(w, int(x1))
+    y1 = min(h, int(y1))
+    if x1 - x0 < 16 or y1 - y0 < 8:
+        return None
+
+    step = max(1, int(step))
+    n = x1 - x0
+    counts = [0] * n
+    ytop = [-1] * n
+    ybot = [-1] * n
+    for y in range(y0, y1, step):
+        base = y * w
+        for x in range(x0, x1, step):
+            i = (base + x) * 4
+            r = buf[i + 2]
+            g = buf[i + 1]
+            b = buf[i]
+            if r > 105 and g < 80 and b < 80 and r - g > 45:
+                k = x - x0
+                counts[k] += 1
+                if ytop[k] < 0:
+                    ytop[k] = y
+                ybot[k] = y
+
+    runs = []
+    start = None
+    for i in range(n):
+        if counts[i] > 0:
+            if start is None:
+                start = i
+        elif start is not None:
+            runs.append((start, i - 1))
+            start = None
+    if start is not None:
+        runs.append((start, n - 1))
+
+    merged = []
+    for a, b in runs:
+        if merged and a - merged[-1][1] <= 4:
+            merged[-1] = (merged[-1][0], b)
+        else:
+            merged.append((a, b))
+
+    cands = []
+    for a, b in merged:
+        width = b - a + 1
+        total = sum(counts[a:b + 1])
+        if width < min_width or total < min_pixels:
+            continue
+        top = min(v for v in ytop[a:b + 1] if v >= 0)
+        bot = max(ybot[a:b + 1])
+        height = bot - top + 1
+        if height < 8 or height > 220:
+            continue
+        # 红块填充率：真按钮是实心矩形，地图地块边缘杂乱、填充率低
+        density = total * step * step / float(width * height)
+        if density < 0.32:
+            continue
+        cands.append({
+            'x0': a, 'x1': b, 'w': width, 'h': height,
+            'cx': x0 + (a + b) // 2, 'cy': (top + bot) // 2,
+            'n': total, 'density': density,
+        })
+
+    # ① 优先找"成对的按钮"（是 / 否）
+    # 成对之外，两个都必须是"按钮形状"：宽扁、实心（地图上圆形/方形红色地块
+    # 的高宽比接近 1，会在这里被排除，避免被当成按钮对）。
+    best_pair = None
+    for i, A in enumerate(cands):
+        if not (0.15 <= A['h'] / float(A['w']) <= 0.9):
+            continue
+        for j, B in enumerate(cands):
+            if i == j or A['cx'] >= B['cx']:
+                continue
+            if not (0.6 <= A['w'] / float(B['w']) <= 1.6):
+                continue
+            if not (0.15 <= B['h'] / float(B['w']) <= 0.9):
+                continue
+            if abs(A['cy'] - B['cy']) > max(24, A['h']):
+                continue
+            gap = B['x0'] - A['x1']
+            if not (-2 <= gap <= 3 * A['w']):
+                continue
+            # 评分：填充率优先，其次像素量——按钮是实心的，地图斑块边缘破碎
+            score = (round(min(A['density'], B['density']), 2), min(A['n'], B['n']))
+            if best_pair is None or score > best_pair[0]:
+                best_pair = (score, A)
+    if best_pair:
+        A = best_pair[1]
+        return (A['cx'], A['cy'])
+
+    # ② 退而求其次：取最左侧、形状像按钮的一块（宽扁、填充率高）
+    shaped = [c for c in cands if 0.12 <= c['h'] / float(c['w']) <= 0.9]
+    if shaped:
+        A = min(shaped, key=lambda c: c['cx'])
+        return (A['cx'], A['cy'])
+    return None
+
+
 def profile_similarity(a, b, max_shift: int = 2) -> float:
     """比较两个归一化列投影特征，返回 0~1 的相似度（带水平容错对齐）。"""
     n = min(len(a), len(b))
@@ -509,6 +723,96 @@ def profile_similarity(a, b, max_shift: int = 2) -> float:
     if best is None:
         return 0.0
     return max(0.0, 1.0 - best * 2.0)
+
+
+class PatchProbe:
+    """把一块区域压成 gw×gh 的灰度网格，用于判断"这块画面是不是明显变了"。
+
+    不依赖文字：弹框出现会整块盖住原画面，平均差极大；地图上的小动画、
+    光效只影响少数格子，平均差很小。
+    """
+
+    def __init__(self, gw: int = 16, gh: int = 8):
+        self.gw = max(4, int(gw))
+        self.gh = max(2, int(gh))
+
+    def sign(self, raw, w: int, h: int):
+        """返回网格灰度均值序列（0~255），长度 gw*gh；失败返回空元组。"""
+        if not raw or len(raw) < w * h * 4:
+            return ()
+        out = []
+        for gy in range(self.gh):
+            y0 = gy * h // self.gh
+            y1 = max(y0 + 1, (gy + 1) * h // self.gh)
+            for gx in range(self.gw):
+                x0 = gx * w // self.gw
+                x1 = max(x0 + 1, (gx + 1) * w // self.gw)
+                total = 0
+                cnt = 0
+                for y in range(y0, y1):
+                    base = y * w
+                    for x in range(x0, x1):
+                        total += raw[(base + x) * 4 + 1]
+                        cnt += 1
+                out.append(total / cnt if cnt else 0.0)
+        return tuple(out)
+
+    @staticmethod
+    def diff(a, b) -> float:
+        """两份网格的归一化平均绝对差（0~1）。"""
+        n = min(len(a), len(b))
+        if n == 0:
+            return 1.0
+        total = 0.0
+        for i in range(n):
+            total += abs(a[i] - b[i])
+        return total / (n * 255.0)
+
+
+def make_baseline(frame: 'TextFrame', w: int, h: int, cursor_mask=None) -> dict:
+    """把一帧的文字特征固化成一个可持久化的"基准"字典。"""
+    return {
+        'profile': list(frame.profile),
+        'width': frame.width,
+        'height': frame.height,
+        'pixels': frame.pixels,
+        'invert': bool(frame.invert),
+        'roi_w': w,
+        'roi_h': h,
+        'cursor_mask': [int(v) for v in cursor_mask] if cursor_mask else None,
+        'bbox': [int(v) for v in frame.bbox],
+        'thr': int(frame.thr),
+        'created_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+    }
+
+
+def evaluate_frame(frame: 'TextFrame', baseline: dict, sim_thr: float):
+    """把一帧与基准比对，返回 (是否仍是目标状态, 指标明细)。
+
+    三项特征（相似度 / 宽度比 / 像素比）里有两项越界就判为"状态已变"：
+      · 文字真正变化时三项会同时越界，留一项做容错；
+      · 画面轻微抖动通常只扰动其中一项，不会误停。
+    """
+    if not frame.ok:
+        return False, {'sim': 0.0, 'rw': 0.0, 'rp': 0.0, 'votes': 0,
+                       'reason': frame.reason}
+
+    sim = band_min_similarity(baseline.get('profile', ()), frame.profile, 3)
+    bw = baseline.get('width') or 0
+    bp = baseline.get('pixels') or 0
+    rw = frame.width / bw if bw else 0.0
+    rp = frame.pixels / bp if bp else 0.0
+
+    votes = 0
+    if sim < sim_thr:
+        votes += 1
+    # 宽度/像素的容差留得宽一些：贴着阈值的边缘光晕偶尔会让检测到的包围盒
+    # 差几个像素；真文字变化时这两项是成倍变化（≈2.0），不会漏
+    if not (0.80 <= rw <= 1.25):
+        votes += 1
+    if not (0.65 <= rp <= 1.50):
+        votes += 1
+    return votes < 2, {'sim': sim, 'rw': rw, 'rp': rp, 'votes': votes, 'reason': ''}
 
 
 def band_min_similarity(a, b, bands: int = 3, max_shift: int = 2) -> float:

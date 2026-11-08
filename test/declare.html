@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<!--
+ * @Description: 宣战连点测试页（连点「确认宣战」→ 弹框出现 → 点「是」）
+ * @Author: chenjiex
+ * @Date: 2026-11-07
+ * @Version: 1.0
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>宣战连点 · 弹框确认测试</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0c10'/%3E%3Cpath d='M16 7v18M16 7l-5 5M16 7l5 5' stroke='%23ff8a5c' stroke-width='2' fill='none'/%3E%3C/svg%3E" />
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html, body { height: 100%; }
+
+  body {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    color: #e8e2d6;
+    font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    background: radial-gradient(1200px 620px at 50% -12%, #241a18 0%, #0a0a0e 58%, #06060a 100%);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ---------- 顶部控制栏 ---------- */
+  .bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+    padding: 10px 18px;
+    background: linear-gradient(180deg, rgba(32, 24, 20, .97), rgba(16, 12, 10, .93));
+    border-bottom: 1px solid rgba(200, 120, 74, .28);
+    box-shadow: 0 8px 26px rgba(0, 0, 0, .55);
+    z-index: 10;
+  }
+
+  .brand { display: flex; align-items: baseline; gap: 10px; }
+  .brand h1 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: .05em;
+    color: #f3dcc6;
+  }
+  .brand .sub { font-size: 12px; color: #857c6d; }
+  .dot {
+    width: 8px; height: 8px;
+    align-self: center;
+    border-radius: 50%;
+    background: #e0703a;
+    box-shadow: 0 0 10px #e0703a;
+  }
+
+  .controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-left: auto;
+  }
+
+  .field {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    font-size: 12.5px;
+    color: #a89c86;
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid rgba(255, 255, 255, .09);
+    border-radius: 8px;
+  }
+  .field input {
+    width: 58px;
+    padding: 0;
+    font: inherit;
+    font-size: 14px;
+    text-align: right;
+    color: #f7e9c8;
+    background: transparent;
+    border: 0;
+    outline: none;
+  }
+  .field .unit { color: #857c6d; }
+
+  .btn {
+    font: inherit;
+    font-size: 13px;
+    padding: 7px 16px;
+    color: #ecd6ac;
+    cursor: pointer;
+    background: rgba(200, 120, 74, .1);
+    border: 1px solid rgba(200, 120, 74, .45);
+    border-radius: 8px;
+    transition: background .18s, border-color .18s, filter .18s, transform .08s;
+  }
+  .btn:hover { background: rgba(200, 120, 74, .22); border-color: rgba(200, 120, 74, .85); }
+  .btn:active { transform: translateY(1px); }
+  .btn.primary {
+    font-weight: 600;
+    color: #241005;
+    background: linear-gradient(180deg, #e0a062, #b87232);
+    border-color: #f0c07d;
+  }
+  .btn.primary:hover { filter: brightness(1.08); }
+
+  .switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    color: #a89c86;
+    cursor: pointer;
+    user-select: none;
+  }
+  .switch input { accent-color: #e0703a; }
+
+  .status {
+    padding: 6px 13px;
+    font-size: 12.5px;
+    white-space: nowrap;
+    border: 1px solid;
+    border-radius: 999px;
+    transition: color .2s, border-color .2s, background .2s;
+  }
+  .status.a { color: #ffd77a; border-color: rgba(255, 215, 122, .45); background: rgba(255, 215, 122, .1); }
+  .status.b { color: #ff9a9a; border-color: rgba(255, 130, 130, .45); background: rgba(255, 80, 80, .12); }
+  .status.wait { color: #8fd6ff; border-color: rgba(143, 214, 255, .42); background: rgba(80, 170, 255, .12); }
+
+  /* ---------- 舞台 ---------- */
+  .viewport { position: relative; flex: 1 1 auto; overflow: hidden; }
+
+  .stage {
+    position: absolute;
+    top: 0; left: 0;
+    width: 766px;
+    height: 810px;
+    overflow: hidden;
+    background: #05060a;
+    transform-origin: 0 0;
+    border-radius: 3px;
+    box-shadow: 0 20px 70px rgba(0, 0, 0, .8), 0 0 0 1px rgba(200, 120, 74, .28);
+  }
+
+  .layer-a {
+    position: absolute;
+    inset: 0;
+  }
+  .layer-a img {
+    display: block;
+    width: 766px;
+    height: 810px;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+
+  /* 确认弹框：直接从第二张截图里裁出弹框区域（按 0.72 缩放贴合本图比例），盖在面板上方 */
+  .dialog {
+    position: absolute;
+    left: 29px;
+    top: 82px;
+    width: 511px;
+    height: 162px;
+    background-image: url("./assets/declare-confirm.png");
+    background-size: 547px 378px;
+    background-position: 0 -36px;
+    background-repeat: no-repeat;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 5;
+  }
+  .stage.state-b .dialog {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  /* ---------- 点击热区 ---------- */
+  .hotspot {
+    position: absolute;
+    z-index: 9;
+    padding: 0;
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+  }
+  .hotspot:focus-visible { outline: 2px solid rgba(255, 190, 120, .8); outline-offset: 2px; }
+  .hotspot:disabled { cursor: default; }
+
+  /* 确认按钮：137x33，中心 (272, 407) —— 由截图红色区域自动量出 */
+  #hotConfirm { left: 204px; top: 391px; width: 137px; height: 33px; }
+  /* 「是」按钮：98x32，中心 (336, 209) */
+  #hotYes { left: 287px; top: 193px; width: 98px; height: 32px; display: none; }
+  /* 「否」按钮：98x32，中心 (452, 202) */
+  #hotNo { left: 404px; top: 186px; width: 98px; height: 32px; display: none; }
+  .stage.state-b #hotYes,
+  .stage.state-b #hotNo { display: block; }
+
+  /* 调试：显示热区 */
+  body.show-zone .hotspot { outline: 1px dashed rgba(70, 255, 215, .85); background: rgba(70, 255, 215, .10); }
+
+  /* 提示条 */
+  .toast {
+    position: absolute;
+    left: 50%;
+    bottom: 22px;
+    z-index: 30;
+    padding: 8px 16px;
+    font-size: 13px;
+    color: #f3e5c6;
+    white-space: nowrap;
+    pointer-events: none;
+    background: rgba(12, 10, 8, .9);
+    border: 1px solid rgba(200, 120, 74, .45);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+    opacity: 0;
+    transform: translate(-50%, 12px);
+    transition: opacity .24s ease, transform .24s ease;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  .hint {
+    padding: 5px 10px;
+    font: 12px/1.4 Consolas, "Courier New", monospace;
+    color: #8f8574;
+    white-space: nowrap;
+    border: 1px dashed rgba(200, 120, 74, .3);
+    border-radius: 8px;
+  }
+  .hint b { color: #d9b894; font-weight: 600; }
+
+  /* ---------- 点击记录 ---------- */
+  .trace {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    z-index: 40;
+    width: 250px;
+    max-height: 210px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    font: 11px/1.55 Consolas, "Courier New", monospace;
+    color: #cfc6b4;
+    background: rgba(10, 8, 6, .82);
+    border: 1px solid rgba(200, 120, 74, .4);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+    pointer-events: none;       /* 不挡点击 */
+  }
+  .trace-h {
+    flex: none;
+    padding: 5px 9px;
+    font-family: "Microsoft YaHei", sans-serif;
+    font-size: 11.5px;
+    color: #f0d6ae;
+    background: rgba(200, 120, 74, .16);
+    border-bottom: 1px solid rgba(200, 120, 74, .28);
+  }
+  .trace-h b { color: #ffd77a; }
+  #traceList {
+    margin: 0;
+    padding: 4px 9px 6px;
+    list-style: none;
+    overflow-y: auto;
+  }
+  #traceList li {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #traceList li .t { color: #8f8574; }
+  #traceList li .n { color: #8fd6ff; }
+  #traceList li.miss .n { color: #ff9a9a; }
+
+  .ripple {
+    position: fixed;
+    z-index: 9999;
+    width: 22px;
+    height: 22px;
+    margin: -11px 0 0 -11px;
+    border: 2px solid #ff5f5f;
+    border-radius: 50%;
+    pointer-events: none;
+    animation: rip .75s ease-out forwards;
+  }
+  @keyframes rip {
+    0%   { opacity: 1; transform: scale(.45); }
+    100% { opacity: 0; transform: scale(1.5); }
+  }
+</style>
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>宣战连点 · 弹框确认测试</h1>
+      <span class="sub">连点「确认宣战」，弹框出现后自动点「是」</span>
+    </div>
+
+    <div class="controls">
+      <label class="field">
+        开放延迟
+        <input id="delay" type="number" min="0" max="3600" step="1" value="5" />
+        <span class="unit">秒</span>
+      </label>
+      <button id="startBtn" class="btn primary" type="button">开始</button>
+      <button id="resetBtn" class="btn" type="button">重置</button>
+      <label class="switch"><input id="showZone" type="checkbox" /> 显示热区</label>
+      <span class="hint">原图坐标　确认宣战 <b>272,407</b>　是 <b>336,209</b></span>
+      <span id="status" class="status a">状态 A · 未开放，点击无效</span>
+    </div>
+  </header>
+
+  <main id="viewport" class="viewport">
+    <div id="stage" class="stage">
+      <div class="layer-a">
+        <img id="imgA" src="./assets/declare-panel.jpg" alt="宣战面板" draggable="false" />
+      </div>
+
+      <!-- 确认弹框（第二张截图裁出的弹框区域） -->
+      <div class="dialog" id="dialog"></div>
+
+      <!-- 不可见点击区 -->
+      <button id="hotConfirm" class="hotspot" type="button" aria-label="确认宣战"></button>
+      <button id="hotYes" class="hotspot" type="button" aria-label="是"></button>
+      <button id="hotNo" class="hotspot" type="button" aria-label="否"></button>
+    </div>
+
+    <div id="toast" class="toast"></div>
+
+    <div class="trace">
+      <div class="trace-h">点击记录 <b id="traceCount">0</b> 次（刷新即清空）</div>
+      <ol id="traceList"></ol>
+    </div>
+  </main>
+
+<script>
+(function () {
+  'use strict';
+
+  var STAGE_W = 766;
+  var STAGE_H = 810;
+
+  /* ---------- 点击记录（只存在内存里，刷新即清空） ---------- */
+  var traceList = document.getElementById('traceList');
+  var traceCount = document.getElementById('traceCount');
+  var traceN = 0;
+  var LABELS = {
+    hotConfirm: '确认宣战', hotYes: '是', hotNo: '否',
+    startBtn: '开始', resetBtn: '重置', delay: '延迟输入框', showZone: '显示热区'
+  };
+  var HOTS = { hotConfirm: 1, hotYes: 1, hotNo: 1 };
+
+  function traceName(el) {
+    if (!el) return '页面';
+    if (el.id && LABELS[el.id]) return LABELS[el.id];
+    if (el.id) return '#' + el.id;
+    if (el !== document.body && el.parentNode && el.parentNode.id) {
+      return '#' + el.parentNode.id;
+    }
+    return (el.tagName || '?').toLowerCase();
+  }
+
+  function addTrace(ev) {
+    traceN += 1;
+    traceCount.textContent = traceN;
+    var d = new Date();
+    var ts = String(d.getHours()).padStart(2, '0') + ':' +
+             String(d.getMinutes()).padStart(2, '0') + ':' +
+             String(d.getSeconds()).padStart(2, '0') + '.' +
+             String(d.getMilliseconds()).padStart(3, '0');
+    var hit = !!(ev.target && HOTS[ev.target.id]);
+    var li = document.createElement('li');
+    if (!hit) li.className = 'miss';
+    li.innerHTML = '<span class="t">' + ts + '</span>  ' +
+                   '<span class="n">' + traceName(ev.target) + '</span>  ' +
+                   ev.clientX + ',' + ev.clientY;
+    traceList.insertBefore(li, traceList.firstChild);
+    while (traceList.children.length > 40) {
+      traceList.removeChild(traceList.lastChild);
+    }
+
+    var r = document.createElement('div');
+    r.className = 'ripple';
+    r.style.left = ev.clientX + 'px';
+    r.style.top = ev.clientY + 'px';
+    r.style.borderColor = hit ? '#1de22c' : '#ff5f5f';
+    document.body.appendChild(r);
+    setTimeout(function () {
+      if (r.parentNode) r.parentNode.removeChild(r);
+    }, 780);
+  }
+
+  // 用捕获阶段记录，保证即使页面逻辑阻止冒泡也能看到"点过哪"
+  document.addEventListener('click', addTrace, true);
+
+  var viewport = document.getElementById('viewport');
+  var stage = document.getElementById('stage');
+  var statusEl = document.getElementById('status');
+  var delayInput = document.getElementById('delay');
+  var startBtn = document.getElementById('startBtn');
+  var resetBtn = document.getElementById('resetBtn');
+  var showZone = document.getElementById('showZone');
+  var toastEl = document.getElementById('toast');
+  var hotConfirm = document.getElementById('hotConfirm');
+  var hotYes = document.getElementById('hotYes');
+  var hotNo = document.getElementById('hotNo');
+  var imgA = document.getElementById('imgA');
+
+  var opened = false;        // 是否已到开放时间
+  var timerId = null;
+  var tickerId = null;
+  var toastId = null;
+
+  /* ---------- 布局：等比缩放并居中 ---------- */
+  function layout() {
+    var vw = viewport.clientWidth;
+    var vh = viewport.clientHeight;
+    if (!vw || !vh) return;
+    var scale = Math.min(vw / STAGE_W, vh / STAGE_H);
+    var x = (vw - STAGE_W * scale) / 2;
+    var y = (vh - STAGE_H * scale) / 2;
+    stage.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
+  }
+
+  /* ---------- 状态 ---------- */
+  function setDialog(show) {
+    stage.classList.toggle('state-b', show);
+    statusEl.className = 'status ' + (show ? 'b' : (opened ? 'a' : 'wait'));
+    if (show) {
+      statusEl.textContent = '状态 B · 确认弹框（点「是」结束）';
+    } else if (opened) {
+      statusEl.textContent = '状态 A · 已开放，可点击';
+    }
+  }
+
+  function setWaitStatus(left) {
+    statusEl.className = 'status wait';
+    statusEl.textContent = left + 's 后开放（现在点击无效）';
+  }
+
+  function toast(text) {
+    toastEl.textContent = text;
+    toastEl.classList.add('show');
+    clearTimeout(toastId);
+    toastId = setTimeout(function () { toastEl.classList.remove('show'); }, 2200);
+  }
+
+  function clearTimers() {
+    if (timerId) { clearTimeout(timerId); timerId = null; }
+    if (tickerId) { clearInterval(tickerId); tickerId = null; }
+  }
+
+  /* ---------- 计时 ---------- */
+  function start() {
+    var raw = Number(delayInput.value);
+    var sec = Number.isFinite(raw) ? Math.round(raw) : 5;
+    sec = Math.min(Math.max(sec, 0), 3600);
+    delayInput.value = sec;
+
+    clearTimers();
+    setDialog(false);
+
+    if (sec === 0) {
+      opened = true;
+      setDialog(false);
+      toast('已开放：现在点击「确认宣战」会弹出确认框');
+      return;
+    }
+
+    opened = false;
+    var left = sec;
+    setWaitStatus(left);
+    toast('已开始计时：' + sec + ' 秒后开放');
+
+    tickerId = setInterval(function () {
+      left = Math.max(left - 1, 0);
+      if (left > 0) setWaitStatus(left);
+    }, 1000);
+
+    timerId = setTimeout(function () {
+      opened = true;
+      setDialog(false);
+      toast('已开放：现在点击「确认宣战」会弹出确认框');
+    }, sec * 1000);
+  }
+
+  function reset() {
+    clearTimers();
+    opened = false;
+    setDialog(false);
+    statusEl.className = 'status a';
+    statusEl.textContent = '状态 A · 未开放，点击无效';
+    toast('已重置为未开放状态');
+  }
+
+  /* ---------- 事件 ---------- */
+  startBtn.addEventListener('click', start);
+  resetBtn.addEventListener('click', reset);
+  delayInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') start(); });
+  showZone.addEventListener('change', function () {
+    document.body.classList.toggle('show-zone', showZone.checked);
+  });
+
+  hotConfirm.addEventListener('click', function () {
+    if (!opened) {
+      toast('还没到开放时间，这次点击无效');
+      return;
+    }
+    if (stage.classList.contains('state-b')) return;   // 弹框已在
+    setDialog(true);
+    toast('已弹出确认框：是否要确认宣战?');
+  });
+
+  hotYes.addEventListener('click', function () {
+    setDialog(false);
+    opened = false;
+    statusEl.className = 'status a';
+    statusEl.textContent = '状态 A · 已宣战（点「开始」可重测）';
+    toast('已点击「是」· 宣战成功，弹框关闭');
+  });
+
+  hotNo.addEventListener('click', function () {
+    setDialog(false);
+    toast('已点击「否」· 弹框关闭');
+  });
+
+  imgA.addEventListener('error', function () {
+    toast('图片加载失败：' + imgA.getAttribute('src'));
+  });
+
+  if (window.ResizeObserver) {
+    new ResizeObserver(layout).observe(viewport);
+  }
+  window.addEventListener('resize', layout);
+
+  layout();
+  setDialog(false);
+  statusEl.className = 'status a';
+  statusEl.textContent = '状态 A · 未开放，点击无效';
+})();
+</script>
+</body>
+</html>

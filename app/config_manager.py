@@ -37,7 +37,7 @@ class ConfigManager:
             ConfigManager._instance = ConfigManager()
         return ConfigManager._instance
 
-    CURRENT_VERSION = '1.1'
+    CURRENT_VERSION = '1.2'
 
     def _load(self) -> None:
         if os.path.exists(self._config_path):
@@ -57,7 +57,7 @@ class ConfigManager:
     def _get_default_config(self) -> dict:
         default_group_id = str(uuid.uuid4())
         return {
-            'app_version': '1.1',
+            'app_version': '1.2',
             'groups': [
                 {
                     'id': default_group_id,
@@ -89,14 +89,21 @@ class ConfigManager:
                     'interval': 100
                 },
                 'signup_clicker': {
-                    'sample_key': 'Ctrl+F10',
                     'start_key': 'F10',
-                    'stop_key': 'F11',
                     'interval': 100,
                     'similarity': 0.75,
                     'roi_w': 150,
-                    'roi_h': 44,
-                    'baseline': None
+                    'roi_h': 44
+                },
+                'declare_clicker': {
+                    'start_key': 'Ctrl+F11',
+                    'interval': 100,
+                    'similarity': 0.75,
+                    'min_blocks': 15,
+                    'band_w': 1000,
+                    'band_h': 420,
+                    'roi_w': 150,
+                    'roi_h': 44
                 }
             }
         }
