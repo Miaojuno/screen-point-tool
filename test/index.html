@@ -242,22 +242,6 @@
   #traceList li .t { color: #8f8574; }
   #traceList li .n { color: #8fd6ff; }
   #traceList li.miss .n { color: #ff9a9a; }
-
-  .ripple {
-    position: fixed;
-    z-index: 9999;
-    width: 22px;
-    height: 22px;
-    margin: -11px 0 0 -11px;
-    border: 2px solid #ff5f5f;
-    border-radius: 50%;
-    pointer-events: none;
-    animation: rip .75s ease-out forwards;
-  }
-  @keyframes rip {
-    0%   { opacity: 1; transform: scale(.45); }
-    100% { opacity: 0; transform: scale(1.5); }
-  }
 </style>
 </head>
 <body>
@@ -349,16 +333,7 @@
     while (traceList.children.length > 40) {
       traceList.removeChild(traceList.lastChild);
     }
-
-    var r = document.createElement('div');
-    r.className = 'ripple';
-    r.style.left = ev.clientX + 'px';
-    r.style.top = ev.clientY + 'px';
-    r.style.borderColor = hit ? '#1de22c' : '#ff5f5f';
-    document.body.appendChild(r);
-    setTimeout(function () {
-      if (r.parentNode) r.parentNode.removeChild(r);
-    }, 780);
+    // 注意：不做任何点击特效（涟漪/闪光）——画面元素变化会干扰截图识别类工具的判定
   }
 
   document.addEventListener('click', addTrace, true);

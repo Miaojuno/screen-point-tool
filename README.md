@@ -24,6 +24,7 @@
 ```powershell
 # 安装依赖
 pip install -r requirements.txt
+pip install rapidocr_onnxruntime
 
 # 运行
 python main.py

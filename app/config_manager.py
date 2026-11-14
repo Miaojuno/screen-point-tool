@@ -37,7 +37,7 @@ class ConfigManager:
             ConfigManager._instance = ConfigManager()
         return ConfigManager._instance
 
-    CURRENT_VERSION = '1.2'
+    CURRENT_VERSION = '1.3'
 
     def _load(self) -> None:
         if os.path.exists(self._config_path):
@@ -50,14 +50,23 @@ class ConfigManager:
             self._data = self._get_default_config()
         # Sync version to current
         if self._data.get('app_version') != self.CURRENT_VERSION:
+            self._migrate(self._data.get('app_version'))
             self._data['app_version'] = self.CURRENT_VERSION
             self.save()
         self._ensure_default_group()
 
+    def _migrate(self, old_version) -> None:
+        """版本迁移。1.3：报名连点取样框默认从 150x44 收紧为 110x30
+        （旧默认约为实际按钮的两倍大）。只迁移仍等于旧默认的配置，
+        用户手动改过的不动。"""
+        sc = (self._data.get('settings') or {}).get('signup_clicker') or {}
+        if sc.get('roi_w') == 150 and sc.get('roi_h') == 44:
+            sc['roi_w'], sc['roi_h'] = 110, 30
+
     def _get_default_config(self) -> dict:
         default_group_id = str(uuid.uuid4())
         return {
-            'app_version': '1.2',
+            'app_version': '1.3',
             'groups': [
                 {
                     'id': default_group_id,
@@ -92,8 +101,15 @@ class ConfigManager:
                     'start_key': 'F10',
                     'interval': 100,
                     'similarity': 0.75,
-                    'roi_w': 150,
-                    'roi_h': 44
+                    'roi_w': 110,
+                    'roi_h': 30,
+                    'roi_auto': True,
+                    'ocr_judge': True,
+                    'ocr_recheck': True,
+                    'ocr_success': ['取消报名'],
+                    'ocr_veto': ['取消'],
+                    'ocr_target': ['报名'],
+                    'ocr_rearm_max': 3
                 },
                 'declare_clicker': {
                     'start_key': 'Ctrl+F11',

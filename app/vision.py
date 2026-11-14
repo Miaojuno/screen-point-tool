@@ -285,9 +285,10 @@ class TextProbe:
     只对"文字内容/字数变化"敏感。
     """
 
-    def __init__(self, buckets: int = 48, min_pixels: int = 24):
+    def __init__(self, buckets: int = 48, min_pixels: int = 24, edge: int = 3):
         self.buckets = max(8, int(buckets))
         self.min_pixels = max(4, int(min_pixels))
+        self.edge = max(0, int(edge))     # 边缘腐蚀宽度：忽略取样框最外圈像素
         self._inv = bytes(255 - i for i in range(256))
         self._tables = {}
 
@@ -331,6 +332,11 @@ class TextProbe:
                    计算形状指纹，不再跟随每帧自己检测出来的包围盒——否则包围盒
                    一个像素的抖动会把整条指纹拉伸错位，相似度就会莫名掉到 0.4~0.7。
         thr: 指定灰度阈值（来自基准）。固定阈值能让掩码在前后帧完全稳定。
+
+        边缘腐蚀（edge）：统计前先丢弃取样框最外圈几像素。示廓框/游戏按钮高亮/
+        窗口边线这类"框形"元素恰好压在取样框边界上时，左右两条竖线会把文字
+        包围盒撑到取样框全宽、上下横线撑到接近全高，三项特征全部越界、必然
+        误判"文字已变"。腐蚀对基准和每帧同口径生效，ROI 足够小时自动关闭。
         """
         frame = TextFrame()
         if not raw or len(raw) < w * h * 4:
@@ -338,7 +344,17 @@ class TextProbe:
             return frame
 
         row_skip = {}
-        valid_area = w * h
+        e = self.edge
+        if e > 0 and w - 2 * e >= 24 and h - 2 * e >= 12:
+            for y in range(h):
+                if y < e or y >= h - e:
+                    row_skip[y] = [(0, w)]
+                else:
+                    row_skip[y] = [(0, e), (w - e, w)]
+            core_area = (w - 2 * e) * (h - 2 * e)
+        else:
+            core_area = w * h
+        valid_area = core_area
         if excludes:
             for (ex0, ey0, ex1, ey1) in excludes:
                 ex0 = max(0, min(w, int(ex0)))
@@ -350,7 +366,7 @@ class TextProbe:
                 for y in range(ey0, ey1):
                     row_skip.setdefault(y, []).append((ex0, ex1))
                     valid_area -= (ex1 - ex0)
-        frame.occluded = 1.0 - valid_area / float(w * h) if valid_area > 0 else 1.0
+        frame.occluded = 1.0 - valid_area / float(core_area) if valid_area > 0 else 1.0
         if valid_area <= 0:
             frame.reason = '取样区被光标完全遮挡'
             return frame
@@ -418,9 +434,16 @@ class TextProbe:
             frame.reason = '未检测到文字'
             return frame
 
+        # 框线行：示廓框/按钮高光边是"横贯整行"的亮线，不是文字。不排除的话，每一列
+        # 都会因它记到 1~2 个亮像素，列集合被撑到框的全宽（实测 37px 的文字被算成
+        # 109px），"余量够不够""文字有没有顶边"两项判定全部失真。这里先按整行亮度
+        # 占比把它们认出来，行带与列统计都跳过。
+        line_rows = set(y for y in range(h)
+                        if row_valid[y] > 0 and row_cnt[y] >= 0.55 * row_valid[y])
+
         text_rows = [
             y for y in range(h)
-            if row_valid[y] > 0 and 2 <= row_cnt[y] < 0.9 * row_valid[y]
+            if y not in line_rows and row_valid[y] > 0 and 2 <= row_cnt[y]
         ]
         if not text_rows:
             frame.reason = '未检测到文字行'
@@ -446,10 +469,12 @@ class TextProbe:
                 fy0, fy1 = by0, by1 - 1
         h_band = fy1 - fy0 + 1
 
-        # 统计行带内的列分布，并按"该列有效像素数"归一化
+        # 统计行带内的列分布，并按"该列有效像素数"归一化（框线行不参与统计）
         col_text = [0] * w
         col_valid = [0] * w
         for y in range(fy0, fy1 + 1):
+            if y in line_rows:
+                continue
             m = masks[y]
             for a, b in spans_per_row[y]:
                 seg = m[a:b]
@@ -469,11 +494,51 @@ class TextProbe:
             frame.reason = '未检测到文字列'
             return frame
 
-        x0, x1 = cols[0], cols[-1]
+        # 框线列：示廓框的左右竖边是"整条实心"的亮列，去掉框线行后依然满足上面的
+        # 列条件，会紧贴文字一起进来。按"大间隔"把列切成若干簇，取离取样框中心
+        # 最近的一簇——鼠标是压在按钮文字上的，文字必在中心附近，框线自然被甩开。
+        gap_thr = max(3, h_band // 3)
+        clusters = []
+        c_start = cols[0]
+        c_prev = cols[0]
+        for c in cols[1:]:
+            if c - c_prev > gap_thr:
+                clusters.append((c_start, c_prev))
+                c_start = c
+            c_prev = c
+        clusters.append((c_start, c_prev))
+
+        mid = w / 2.0
+
+        def _center_dist(cl):
+            a, b = cl
+            if a <= mid <= b + 1:
+                return 0.0
+            return min(abs(a - mid), abs(b - mid))
+
+        x0, x1 = min(clusters, key=lambda cl: (_center_dist(cl), -(cl[1] - cl[0])))
         span = x1 - x0 + 1
         if span < 4:
             frame.reason = '文字过窄'
             return frame
+
+        # 纵向收紧：粗行带的门槛只有 2 个亮像素，会被"压在文字上的鼠标指针细尾巴"
+        # （实测宽 1~6px）、按钮描边的横线拉长，height 于是虚高——启动余量判定会把
+        # 本来合适的框判成"余量不足"，运行时还会误判"文字顶边"。改成用选中的列区间
+        # 重新量一遍：一行里至少 30% 宽度是亮的才算文字行；整段 90% 都亮的则是框线
+        # （按钮描边横线正好横穿文字所在列），排除。
+        row_need = max(2, int(0.30 * span))
+        line_need = max(4, int(0.90 * span))
+        tight_rows = []
+        for y in range(h):
+            if y in line_rows:
+                continue
+            cnt = masks[y][x0:x1].count(255)
+            if row_need <= cnt < line_need:
+                tight_rows.append(y)
+        if len(tight_rows) >= 4:
+            det_y0, det_y1 = tight_rows[0], tight_rows[-1]
+            h_t = det_y1 - det_y0 + 1
 
         # 指纹区间：优先用基准锁定的横向区间
         if fx0 is None or fx1 - fx0 + 1 < 4:

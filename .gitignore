@@ -35,3 +35,6 @@ screen_point_tool_config.json
 # Project specific
 *.log
 *.tmp
+ocr_debug/
+build_verify_dist/
+build_verify_work/

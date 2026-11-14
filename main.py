@@ -336,9 +336,9 @@ class App:
         if not self.signup_clicker.start(x, y):
             self.signup_log.set_status('启动失败，请查看日志', '#ff5f5f')
             return
-        cfg = self._get_signup_config()
-        # 取样完成后闪现取样范围，方便确认框得合不合理（分层窗口不会被抓进画面）
-        self.roi_preview.flash(x, y, int(cfg.get('roi_w', 150)), int(cfg.get('roi_h', 44)))
+        # 注意：连点运行期间不再闪现取样范围预览框（RoiPreview）——它的边框
+        # 恰好压在取样框边界上，Win11 下 BitBlt 会把这类分层窗口合成进画面，
+        # 导致第二帧就误判"文字已变"而停止（详见 TextProbe 的边缘腐蚀说明）。
 
     def handle_signup_stop(self):
         if self.signup_clicker.stop('手动停止'):
@@ -784,14 +784,57 @@ class App:
         sc_start = make_text_row('开始热键：', signup_cfg.get('start_key', 'F10'))
         sc_interval = make_text_row('判断间隔(ms)：', signup_cfg.get('interval', 100))
         sc_sim = make_text_row('相似度阈值(0~1)：', signup_cfg.get('similarity', 0.75))
+        sc_roi_auto = make_text_row(
+            '取样框自适应(开/关)：',
+            '关' if signup_cfg.get('roi_auto') is False else '开'
+        )
         sc_roi = make_text_row(
             '取样框(宽x高)：',
-            f"{signup_cfg.get('roi_w', 150)}x{signup_cfg.get('roi_h', 44)}"
+            f"{signup_cfg.get('roi_w', 110)}x{signup_cfg.get('roi_h', 30)}"
+        )
+        sc_ocr_judge = make_text_row(
+            'OCR 每帧判定(开/关)：',
+            '关' if signup_cfg.get('ocr_judge') is False else '开'
+        )
+        sc_ocr = make_text_row(
+            'OCR 停止复核(开/关)：',
+            '关' if signup_cfg.get('ocr_recheck') is False else '开'
+        )
+        sc_ocr_kw = make_text_row(
+            'OCR 成功词(逗号分隔)：',
+            ','.join(signup_cfg.get('ocr_success') or ['取消报名'])
         )
         tk.Label(
             scroll_frame,
-            text='※ 按开始热键即当场取样并开始连点，同时闪现一次取样范围便于确认；'
+            text='※ 取样框自适应（OCR 每帧判定开启时生效）：启动时从 80x22 逐级放大试探，'
+                 '找到能完整读到「报名」且留有余量的尺寸，不同电脑无需手动调整；'
+                 '报名成功后按钮文字变宽时会自动再放大确认。关闭后使用下方手动尺寸。',
+            bg='#16162a', fg='#5f5f78',
+            font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
+        ).pack(anchor='w', pady=(0, 4), padx=12)
+        tk.Label(
+            scroll_frame,
+            text='※ 按开始热键即当场取样并开始连点。手动取样框建议略大于按钮文字'
+                 '（约为文字宽 1.5~2 倍、高 2 倍），过大易混入周边界面。'
                  '停止请按 Esc。尺寸改动后下次按开始热键即生效。',
+            bg='#16162a', fg='#5f5f78',
+            font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
+        ).pack(anchor='w', pady=(0, 4), padx=12)
+        tk.Label(
+            scroll_frame,
+            text='※ OCR 每帧判定（推荐开启，需 pip install rapidocr_onnxruntime）：每帧直接'
+                 '读按钮文字（约 10~15ms）——读到「报名」才点击、读到「取消报名」立即停止、'
+                 '读不清跳过不点（连续 4 次失败停止）。不受按钮发光/悬停特效影响；'
+                 '未装 OCR 或关闭时自动改用形状比对 + 停止时复核的旧方案。',
+            bg='#16162a', fg='#5f5f78',
+            font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
+        ).pack(anchor='w', pady=(0, 4), padx=12)
+        tk.Label(
+            scroll_frame,
+            text='※ OCR 停止复核（仅形状比对模式生效）：形状判定文字已变时读一次按钮'
+                 '文字——读到成功词确认停止并写入日志；明确读回「报名」则判定为干扰'
+                 '误停、自动重新唤起继续连点（每轮上限 3 次，可改配置 ocr_rearm_max）；'
+                 '读到「取消」类或读不清则维持停止，绝不冒险点击。',
             bg='#16162a', fg='#5f5f78',
             font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
         ).pack(anchor='w', pady=(0, 4), padx=12)
@@ -853,7 +896,15 @@ class App:
                             .replace('*', 'x').replace('×', 'x').replace(' ', ''))
                 roi_parts = [p for p in roi_text.split('x') if p]
                 roi_w = max(40, int(roi_parts[0]))
-                roi_h = max(16, int(roi_parts[1])) if len(roi_parts) > 1 else 44
+                roi_h = max(16, int(roi_parts[1])) if len(roi_parts) > 1 else 30
+                ocr_judge_on = (sc_ocr_judge.get().strip().lower()
+                                not in ('关', 'off', 'false', '0', 'no', ''))
+                roi_auto_on = (sc_roi_auto.get().strip().lower()
+                               not in ('关', 'off', 'false', '0', 'no', ''))
+                ocr_on = (sc_ocr.get().strip().lower()
+                          not in ('关', 'off', 'false', '0', 'no', ''))
+                ocr_kw = [s.strip() for s in
+                          sc_ocr_kw.get().replace('，', ',').split(',') if s.strip()]
                 new_signup = dict(self.cfg.get_settings().get('signup_clicker') or {})
                 new_signup.update({
                     'start_key': sc_start.get().strip() or 'F10',
@@ -861,6 +912,10 @@ class App:
                     'similarity': min(0.99, max(0.10, float(sc_sim.get().strip() or '0.75'))),
                     'roi_w': roi_w,
                     'roi_h': roi_h,
+                    'roi_auto': roi_auto_on,
+                    'ocr_judge': ocr_judge_on,
+                    'ocr_recheck': ocr_on,
+                    'ocr_success': ocr_kw or ['取消报名'],
                 })
                 for _k in ('sample_key', 'stop_key', 'baseline', 'max_seconds'):
                     new_signup.pop(_k, None)
