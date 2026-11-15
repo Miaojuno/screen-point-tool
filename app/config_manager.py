@@ -37,7 +37,7 @@ class ConfigManager:
             ConfigManager._instance = ConfigManager()
         return ConfigManager._instance
 
-    CURRENT_VERSION = '1.3'
+    CURRENT_VERSION = '1.7'
 
     def _load(self) -> None:
         if os.path.exists(self._config_path):
@@ -58,10 +58,21 @@ class ConfigManager:
     def _migrate(self, old_version) -> None:
         """版本迁移。1.3：报名连点取样框默认从 150x44 收紧为 110x30
         （旧默认约为实际按钮的两倍大）。只迁移仍等于旧默认的配置，
-        用户手动改过的不动。"""
+        用户手动改过的不动。1.4：宣战连点改为 OCR 判定 + 回车确认，
+        补齐新参数（旧配置缺这些键，运行时按默认值工作）。"""
         sc = (self._data.get('settings') or {}).get('signup_clicker') or {}
         if sc.get('roi_w') == 150 and sc.get('roi_h') == 44:
             sc['roi_w'], sc['roi_h'] = 110, 30
+
+        dc = (self._data.get('settings') or {}).get('declare_clicker')
+        if isinstance(dc, dict):
+            # 1.6：检测带尺寸改为按屏幕比例（0.52 x 0.42），旧默认 1000x420 换算过去，
+            # 这样换到 2K/4K/高缩放机器上不用再手调；手工改过的像素值保持原样。
+            if dc.get('band_w') == 1000 and dc.get('band_h') == 420:
+                dc['band_w'], dc['band_h'] = 0.52, 0.42
+            defaults = self._get_default_config()['settings']['declare_clicker']
+            for k, v in defaults.items():
+                dc.setdefault(k, v)
 
     def _get_default_config(self) -> dict:
         default_group_id = str(uuid.uuid4())
@@ -116,10 +127,21 @@ class ConfigManager:
                     'interval': 100,
                     'similarity': 0.75,
                     'min_blocks': 15,
-                    'band_w': 1000,
-                    'band_h': 420,
+                    'band_w': 0.52,
+                    'band_h': 0.42,
                     'roi_w': 150,
-                    'roi_h': 44
+                    'roi_h': 44,
+                    'roi_auto': True,
+                    'ocr_judge': True,
+                    'ocr_target': ['确认宣战', '宣战'],
+                    'ocr_success': ['取消宣战', '已宣战', '宣战成功'],
+                    'ocr_veto': ['取消'],
+                    'ocr_dialog': ['是否要确认宣战', '是否确认宣战',
+                                   '是否要确认', '是否确认'],
+                    'dialog_probe_ms': 1200,
+                    'dialog_miss_limit': 3,
+                    'enter_retry': 3,
+                    'confirm_wait_ms': 450
                 }
             }
         }

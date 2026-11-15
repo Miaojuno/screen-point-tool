@@ -1,11 +1,12 @@
 """
-@Description: 报名连点的停止复核 OCR——形状判定"文字已变"后用 RapidOCR 读一次按钮文字：
-              读到成功词确认停止；明确读回目标词（仍是"报名"）判定误停并允许重新唤起；
-              读到否决词/读不清/引擎不可用一律维持停止（安全侧，绝不赌）。
+@Description: 连点判定的 RapidOCR 封装——形状判定"文字已变"后读一次按钮文字，或每帧
+              直读按钮文字做语义判定。报名连点与宣战连点共用同一份引擎，只是关键词不同：
+              报名：读到成功词确认停止；明确读回目标词判定误停并允许重新唤起。
+              宣战：读到目标词才点击；读到成功词说明按钮已不是可宣战状态，立即停止。
               RapidOCR 为可选依赖：未安装时本模块自动退化为不可用，行为与无 OCR 完全一致。
 @Author: chenjiex
-@Date: 2026-11-12
-@Version: 1.0
+@Date: 2026-11-14
+@Version: 1.1
 """
 
 import os
@@ -23,6 +24,25 @@ V_TARGET = 'target'     # 明确读回目标词（仍是"报名"）→ 误停，
 V_UNKNOWN = 'unknown'   # 读不清 / 没读到文字 / 引擎不可用 → 维持停止
 
 INSTALL_HINT = 'pip install rapidocr_onnxruntime'
+
+
+class _EngineHolder:
+    """进程级共享的 OCR 引擎与推理线程。
+
+    报名连点、宣战连点各有独立的识别器（关键词不同），但模型很重（onnx 会话
+    几十 MB 起，加载约 1s），彼此共用一份实例，避免两个功能先后运行时加载两份。
+    """
+
+    def __init__(self):
+        self.engine = None
+        self.err = ''
+        self.lock = threading.Lock()
+        self.pool = None
+        self.pool_lock = threading.Lock()
+        self.line_ok = True          # 引擎是否支持 use_det=False 的单行直读模式
+
+
+_shared = _EngineHolder()
 
 
 @dataclass
@@ -62,12 +82,6 @@ class OcrRechecker:
         self.upscale = max(1, int(upscale))
         self.timeout = float(timeout)
 
-        self._engine = None
-        self._engine_err = ''
-        self._engine_lock = threading.Lock()
-        self._pool = None
-        self._pool_lock = threading.Lock()
-        self._line_ok = True        # 引擎是否支持 use_det=False 的单行直读模式
         self._last_dump = 0.0       # 上次落盘时间（限频用）
 
     # ------------------------------------------------------------------ 引擎
@@ -82,24 +96,24 @@ class OcrRechecker:
             return False
 
     def _ensure_engine(self):
-        """加载并缓存引擎。必须在 _engine_lock 内调用。"""
-        if self._engine is not None:
+        """加载并缓存共享引擎。必须在 _shared.lock 内调用。"""
+        if _shared.engine is not None:
             return True
-        if self._engine_err:
+        if _shared.err:
             return False
         try:
             from rapidocr_onnxruntime import RapidOCR   # 懒导入，可选依赖
-            self._engine = RapidOCR()
+            _shared.engine = RapidOCR()
             return True
         except Exception as e:                          # ImportError 或模型加载失败
-            self._engine = None
-            self._engine_err = f'{type(e).__name__}: {e}'
+            _shared.engine = None
+            _shared.err = f'{type(e).__name__}: {e}'
             return False
 
     @property
     def available(self) -> bool:
         """引擎是否可用（首次调用时加载模型，约 0.5~1.5s，慎在启动路径同步调用）。"""
-        with self._engine_lock:
+        with _shared.lock:
             return self._ensure_engine()
 
     def warm_up_async(self) -> None:
@@ -108,41 +122,43 @@ class OcrRechecker:
 
     @property
     def unavailable_reason(self) -> str:
-        with self._engine_lock:
-            return self._engine_err or '未安装 rapidocr_onnxruntime'
+        with _shared.lock:
+            return _shared.err or '未安装 rapidocr_onnxruntime'
 
     def _pool_get(self):
-        with self._pool_lock:
-            if self._pool is None:
+        with _shared.pool_lock:
+            if _shared.pool is None:
                 # 单线程池：模型推理串行化，超时后残留任务不会互相挤压
-                self._pool = ThreadPoolExecutor(max_workers=1)
-            return self._pool
+                _shared.pool = ThreadPoolExecutor(max_workers=1)
+            return _shared.pool
 
     # ------------------------------------------------------------------ 识别
 
-    def _recognize_sync(self, raw, w: int, h: int, box=None, line_mode: bool = True):
+    def _recognize_sync(self, raw, w: int, h: int, box=None, line_mode: bool = True,
+                        upscale: int = None):
         """在线程池里跑的同步识别；返回 (拼接文字, 最高置信度, 处理后图像)。
 
         line_mode=True（默认）：ROI 是框死的单行文字，跳过检测模型直接跑识别，
         实测 110x30 ROI 约 10~15ms（全流程 det+cls+rec 要 300ms+，大头在 det）。
+        line_mode=False：整块识别（det+rec），用于确认弹框这类多行/大块文字。
         box：先按这块子区域紧贴裁剪再识别（见 _preprocess）。
+        upscale：放大倍数，None 用实例默认值（弹框这种大块区域用 2 倍即可）。
         """
         import cv2
-        import numpy as np   # rapidocr 的传递依赖，只在引擎可用时才会走到这里
 
-        with self._engine_lock:
+        with _shared.lock:
             if not self._ensure_engine():
-                raise RuntimeError(f'OCR 引擎不可用（{self._engine_err}）')
-            engine = self._engine
+                raise RuntimeError(f'OCR 引擎不可用（{_shared.err}）')
+            engine = _shared.engine
 
-        img = self._preprocess(raw, w, h, box)
+        img = self._preprocess(raw, w, h, box, upscale)
 
         result = None
-        if line_mode and self._line_ok:
+        if line_mode and _shared.line_ok:
             try:
                 result, _ = engine(img, use_det=False, use_cls=False, use_rec=True)
             except TypeError:
-                self._line_ok = False   # 旧版引擎不支持单行模式，退回全流程
+                _shared.line_ok = False   # 旧版引擎不支持单行模式，退回全流程
                 result = None
         if result is None:
             # 全流程需要 det：四周补边给检测模型留呼吸空间
@@ -180,7 +196,7 @@ class OcrRechecker:
         y1 = max(y0, min(h, y1))
         return x0, y0, x1, y1
 
-    def _preprocess(self, raw, w: int, h: int, box=None):
+    def _preprocess(self, raw, w: int, h: int, box=None, upscale: int = None):
         """BGRA 原始字节 → 引擎视角图像（RGB + 双三次放大）。
 
         顺序不能错：错传 BGR 会让文字/背景颜色反转，识别率大降；
@@ -193,6 +209,7 @@ class OcrRechecker:
         """
         import cv2
         import numpy as np
+        up = max(1, int(self.upscale if upscale is None else upscale))
         bgra = np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 4)
         if box:
             x0, y0, x1, y1 = self._clip_box(box, w, h)
@@ -204,18 +221,35 @@ class OcrRechecker:
                 bgra = np.ascontiguousarray(bgra)
         img = cv2.cvtColor(bgra, cv2.COLOR_BGRA2RGB)
         ih, iw = img.shape[:2]
-        if self.upscale > 1:
-            img = cv2.resize(img, (iw * self.upscale, ih * self.upscale),
+        if up > 1:
+            img = cv2.resize(img, (iw * up, ih * up),
                              interpolation=cv2.INTER_CUBIC)
         return img
 
     def check(self, raw, w: int, h: int, box=None) -> OcrOutcome:
-        """识别一帧 ROI（BGRA 原始字节）并裁决。任何失败都归为 V_UNKNOWN。
+        """识别单行按钮 ROI（BGRA 原始字节）并裁决。任何失败都归为 V_UNKNOWN。
 
         box=(x0, y0, x1, y1) 是 ROI 内的文字范围（局部坐标）。给了就先紧贴裁剪再
         识别；裁剪读不到文字时自动退回整框重试一次——宁可多花一次识别，也不要因为
         几何范围估偏了就判定"读不清"而漏点。
         """
+        return self._run(raw, w, h, box, line_mode=True, upscale=None)
+
+    def read_region(self, raw, w: int, h: int, box=None,
+                    upscale: int = None) -> OcrOutcome:
+        """整块识别（det + rec）：用于确认弹框这类多行/大块文字。
+
+        与 check 的区别：不做单行直读（那块区域里有标题、正文、按钮好几行）。
+        放大倍数按区域大小自适应：小区域放大能救小字，大区域放大纯属白等——
+        检测模型本来就会把长边压到 700 多像素，放大到 2 倍只是多花时间。
+        裁决仍按本识别器的关键词，但调用方一般只看 text 自己按句式判断。
+        """
+        if upscale is None:
+            upscale = 2 if max(w, h) <= 480 else 1
+        return self._run(raw, w, h, box, line_mode=False, upscale=upscale)
+
+    def _run(self, raw, w: int, h: int, box, line_mode: bool,
+             upscale: int) -> OcrOutcome:
         need = w * h * 4
         if not raw or len(raw) < need:
             return OcrOutcome(False, note='输入画面为空')
@@ -235,7 +269,8 @@ class OcrRechecker:
             if left <= 0:
                 return OcrOutcome(False, note=f'识别超时（>{self.timeout:.1f}s）')
             try:
-                future = self._pool_get().submit(self._recognize_sync, raw, w, h, bx)
+                future = self._pool_get().submit(self._recognize_sync, raw, w, h, bx,
+                                                 line_mode, upscale)
                 text, score, img = future.result(timeout=left)
             except (TimeoutError, FutureTimeout):
                 return OcrOutcome(False, note=f'识别超时（>{self.timeout:.1f}s）')
@@ -344,7 +379,15 @@ class OcrRechecker:
 
 
 _rechecker = None
+_declare_rechecker = None
 _rechecker_lock = threading.Lock()
+
+# 宣战连点的默认关键词：按钮「确认宣战」可点；「取消宣战 / 已宣战 / 宣战成功」说明
+# 已经宣战过（再点会打开撤销确认框，接着按回车就把宣战撤掉了）；「取消」用来拦住
+# 「取消宣战」被截断读出的残片（大概率就是没读全），一律不点。
+DECLARE_TARGET = ('确认宣战', '宣战')
+DECLARE_SUCCESS = ('取消宣战', '已宣战', '宣战成功')
+DECLARE_VETO = ('取消',)
 
 
 def get_rechecker(cfg: dict = None) -> OcrRechecker:
@@ -359,3 +402,18 @@ def get_rechecker(cfg: dict = None) -> OcrRechecker:
                 != (target, success, veto):
             _rechecker = OcrRechecker(target=target, success=success, veto=veto)
         return _rechecker
+
+
+def get_declare_rechecker(cfg: dict = None) -> OcrRechecker:
+    """宣战连点用的识别器（与报名连点各自独立的关键词，引擎/线程仍然共享）。"""
+    global _declare_rechecker
+    with _rechecker_lock:
+        c = cfg or {}
+        target = tuple(c.get('ocr_target') or DECLARE_TARGET)
+        success = tuple(c.get('ocr_success') or DECLARE_SUCCESS)
+        veto = tuple(c.get('ocr_veto') or DECLARE_VETO)
+        if _declare_rechecker is None or \
+                (_declare_rechecker.target, _declare_rechecker.success,
+                 _declare_rechecker.veto) != (target, success, veto):
+            _declare_rechecker = OcrRechecker(target=target, success=success, veto=veto)
+        return _declare_rechecker

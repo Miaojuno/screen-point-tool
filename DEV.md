@@ -156,8 +156,9 @@ py -3 -m nuitka --standalone --onefile --windows-disable-console --output-filena
 | `vision.py` | ROI 抓屏（GDI BitBlt + DIB）与文字形状特征提取，无第三方依赖 | `ScreenGrabber`, `TextProbe`, `profile_similarity` |
 | `signup_clicker.py` | 报名连点引擎：锁定鼠标、点前文字校验、文字变更即停、判定日志 | `SignupClicker` |
 | `signup_ui.py` | 锁定效果提示徽标、实时判定日志窗口、取样框预览 | `LockBadge`, `SignupLogWindow`, `RoiPreview` |
-| `wininput.py` | SendInput 鼠标注入、窗口标题查询（两个连点功能共用） | `send_left_click`, `foreground_window_title` |
-| `declare_clicker.py` | 宣战连点引擎：连点「确认宣战」、弹框检测、自动点「是」 | `DeclareClicker` |
+| `wininput.py` | SendInput 鼠标/键盘注入、窗口标题与前台窗口查询（两个连点功能共用） | `send_left_click`, `send_key`, `foreground_hwnd` |
+| `declare_clicker.py` | 宣战连点引擎：OCR 判定「确认宣战」、OCR 确认弹框（读「是否要确认宣战」）、回车确认 + 一次成功复核 | `DeclareClicker` |
+| `ocr.py` | RapidOCR 封装（单行识别、关键词裁决、取样框自适应辅助、调试截图），两个连点共用引擎 | `OcrRechecker`, `get_rechecker`, `get_declare_rechecker` |
 | `main.py` | 模块组装、事件路由、快捷键监听、全局悬停检测、鼠标连点线程 | `App` |
 
 ### 6.2 配置持久化格式

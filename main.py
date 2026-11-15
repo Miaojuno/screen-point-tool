@@ -142,7 +142,7 @@ class App:
             on_run_stop=self._on_signup_run_stop
         )
 
-        # 宣战连点（连点「确认宣战」→ 上方出现弹框后自动点「是」）
+        # 宣战连点（OCR 连点「确认宣战」→ 上方出现弹框后自动发送回车确认）
         self._declare_badge = None
         self.declare_log = SignupLogWindow(self.main_win.root, title='宣战连点日志')
         self.declare_clicker = DeclareClicker(
@@ -393,7 +393,8 @@ class App:
             self.main_win.root, x, y, snapshot_provider=snapshot_provider,
             title='宣战连点 · 等待弹框'
         )
-        self.declare_log.set_status('运行中：连点「确认宣战」，等待确认弹框', '#1de22c')
+        self.declare_log.set_status(
+            '运行中：连点「确认宣战」，弹框出现后自动按回车确认', '#1de22c')
 
     def _on_declare_run_stop(self):
         if self._declare_badge:
@@ -839,20 +840,22 @@ class App:
             font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
         ).pack(anchor='w', pady=(0, 4), padx=12)
 
-        # 宣战连点（两段式）section
+        # 宣战连点（OCR 判定 + 回车确认）section
         declare_cfg = self.cfg.get_settings().get('declare_clicker', {})
 
         tk.Label(
-            scroll_frame, text='宣战连点（连点「确认宣战」→ 上方弹框出现后自动点「是」）',
+            scroll_frame, text='宣战连点（OCR 判定 + 弹框出现后自动按回车确认）',
             bg='#16162a', fg='#e8e8f0',
             font=('Microsoft YaHei', 11, 'bold')
         ).pack(anchor='w', pady=(12, 2), padx=12)
 
         tk.Label(
             scroll_frame,
-            text='鼠标放到「确认宣战」按钮上按开始热键即可：程序当场取样该按钮，'
-                 '并在按钮上方圈出一条检测带；连点过程中只盯这条带，'
-                 '一出现确认弹框就停止连点、自动找红底「是」点掉，然后结束。',
+            text='鼠标放到「确认宣战」按钮上按开始热键即可：程序当场用 OCR 确认读到'
+                 '「确认宣战」，并在按钮上方圈出一条检测带；连点过程中只盯这条带，'
+                 '按钮上方出现新画面时再用 OCR 读一次——确认读到「是否要确认宣战」'
+                 '才算是弹框，随即停止连点、直接发送回车（游戏里回车等价于点「是」），'
+                 '最后复核一次是否成功，然后结束。',
             bg='#16162a', fg='#a0a0b8',
             font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
         ).pack(anchor='w', pady=(0, 4), padx=12)
@@ -862,12 +865,79 @@ class App:
         dc_blocks = make_text_row('弹框判定格数：', declare_cfg.get('min_blocks', 15))
         dc_band = make_text_row(
             '上方检测带(宽x高)：',
-            f"{declare_cfg.get('band_w', 1000)}x{declare_cfg.get('band_h', 420)}"
+            f"{declare_cfg.get('band_w', 0.52)}x{declare_cfg.get('band_h', 0.42)}"
         )
         dc_roi = make_text_row(
             '按钮取样框(宽x高)：',
             f"{declare_cfg.get('roi_w', 150)}x{declare_cfg.get('roi_h', 44)}"
         )
+        dc_roi_auto = make_text_row(
+            '取样框自适应(开/关)：',
+            '关' if declare_cfg.get('roi_auto') is False else '开'
+        )
+        dc_ocr_judge = make_text_row(
+            'OCR 每帧判定(开/关)：',
+            '关' if declare_cfg.get('ocr_judge') is False else '开'
+        )
+        dc_ocr_kw = make_text_row(
+            'OCR 目标词(逗号分隔)：',
+            ','.join(declare_cfg.get('ocr_target') or ['确认宣战', '宣战'])
+        )
+        dc_ocr_ok = make_text_row(
+            'OCR 成功词(逗号分隔)：',
+            ','.join(declare_cfg.get('ocr_success') or ['取消宣战', '已宣战', '宣战成功'])
+        )
+        dc_ocr_dialog = make_text_row(
+            'OCR 弹框关键词(逗号分隔)：',
+            ','.join(declare_cfg.get('ocr_dialog') or ['是否要确认宣战', '是否确认宣战'])
+        )
+        dc_retry = make_text_row('回车重试次数：', declare_cfg.get('enter_retry', 3))
+
+        tk.Label(
+            scroll_frame,
+            text='※ 弹框判定以 OCR 为准：按钮上方出现新画面只是"候选"，还必须 OCR 读到'
+                 '「是否要确认宣战」这类确认语句才认定弹框（提示气泡、公告、面板动画'
+                 '都不会再误触发）。读不到确认语句时继续连点，并在日志里说明读到了什么；'
+                 '同一处干扰连续 3 次触发会把当前画面采纳为新基准（避免反复识别拖慢连点）。',
+            bg='#16162a', fg='#5f5f78',
+            font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
+        ).pack(anchor='w', pady=(0, 4), padx=12)
+        tk.Label(
+            scroll_frame,
+            text='※ 上方检测带支持两种写法：屏幕占比（如 0.52x0.42，推荐）或像素'
+                 '（如 1000x420）。占比会自动适配不同分辨率/缩放——同一个配置在 1080p、'
+                 '2K、4K 上都是"屏幕宽一半、高四成"，4K 下不会因为带子相对变小而盖不住'
+                 '弹框；弹框判定格数也会随带子格数放大，避免高分屏上零散动画频繁触发复核。',
+            bg='#16162a', fg='#5f5f78',
+            font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
+        ).pack(anchor='w', pady=(0, 4), padx=12)
+        tk.Label(
+            scroll_frame,
+            text='※ 弹框确认改为「直接发送回车」：不再定位「是」再移动鼠标点击——'
+                 '回车就是游戏默认选中的「是」，不受坐标准确性/DPI 偏移影响，'
+                 '也不用管「是」在左还是右。回车只会送进前台窗口，发送前会校验'
+                 '游戏是否在前台，必要时自动切回，切不回来就不发（不会打进别的程序）。',
+            bg='#16162a', fg='#5f5f78',
+            font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
+        ).pack(anchor='w', pady=(0, 4), padx=12)
+        tk.Label(
+            scroll_frame,
+            text='※ 成功复核（一次）：回车后比对检测带是否恢复（弹框关闭）+ OCR 读一次'
+                 '按钮文字，任一给出成功信号即判定成功；弹框仍在则重发回车，'
+                 '上限为上方「回车重试次数」。',
+            bg='#16162a', fg='#5f5f78',
+            font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
+        ).pack(anchor='w', pady=(0, 4), padx=12)
+        tk.Label(
+            scroll_frame,
+            text='※ OCR 每帧判定（推荐开启，需 pip install rapidocr_onnxruntime）：每帧'
+                 '直接读按钮文字，读到目标词才点击、读到成功词（如「取消宣战」/「已宣战」）'
+                 '立即停止、读不清跳过不点（连续 4 次失败停止）；未装 OCR 时自动退回'
+                 '形状比对。取样框自适应（OCR 开启时生效）会从 110x30 逐级放大，'
+                 '找到能完整读到文字且有余量的尺寸，不同电脑无需手动调。',
+            bg='#16162a', fg='#5f5f78',
+            font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
+        ).pack(anchor='w', pady=(0, 4), padx=12)
 
         btn_frame = tk.Frame(scroll_frame, bg='#16162a')
         btn_frame.pack(fill=tk.X, pady=(12, 8), padx=12)
@@ -927,9 +997,28 @@ class App:
                 droi_h = max(16, int(droi_parts[1])) if len(droi_parts) > 1 else 44
                 band_text = (dc_band.get().strip().lower()
                              .replace('*', 'x').replace('×', 'x').replace(' ', ''))
-                band_parts = [p for p in band_text.split('x') if p]
-                band_w = max(200, int(band_parts[0]))
-                band_h = max(120, int(band_parts[1])) if len(band_parts) > 1 else 420
+                band_parts = [float(p) for p in band_text.split('x') if p]
+
+                def band_size(parts, idx, min_px, fallback):
+                    """0~1 视为占屏幕比例（换分辨率自动缩放），大于 1 就是像素。"""
+                    if idx >= len(parts):
+                        return fallback
+                    v = parts[idx]
+                    return round(v, 3) if 0 < v <= 1 else max(min_px, int(v))
+
+                band_w = band_size(band_parts, 0, 200, 0.52)
+                band_h = band_size(band_parts, 1, 120, 0.42)
+                dc_roi_auto_on = (dc_roi_auto.get().strip().lower()
+                                  not in ('关', 'off', 'false', '0', 'no', ''))
+                dc_ocr_judge_on = (dc_ocr_judge.get().strip().lower()
+                                   not in ('关', 'off', 'false', '0', 'no', ''))
+                dc_ocr_target = [s.strip() for s in
+                                 dc_ocr_kw.get().replace('，', ',').split(',') if s.strip()]
+                dc_ocr_success = [s.strip() for s in
+                                  dc_ocr_ok.get().replace('，', ',').split(',') if s.strip()]
+                dc_ocr_dialog_kw = [s.strip() for s in
+                                    dc_ocr_dialog.get().replace('，', ',').split(',')
+                                    if s.strip()]
                 new_declare = dict(self.cfg.get_settings().get('declare_clicker') or {})
                 new_declare.update({
                     'start_key': dc_start.get().strip() or 'Ctrl+F11',
@@ -939,6 +1028,12 @@ class App:
                     'band_h': band_h,
                     'roi_w': droi_w,
                     'roi_h': droi_h,
+                    'roi_auto': dc_roi_auto_on,
+                    'ocr_judge': dc_ocr_judge_on,
+                    'ocr_target': dc_ocr_target or ['确认宣战', '宣战'],
+                    'ocr_success': dc_ocr_success or ['取消宣战', '已宣战', '宣战成功'],
+                    'ocr_dialog': dc_ocr_dialog_kw or ['是否要确认宣战', '是否确认宣战'],
+                    'enter_retry': max(1, int(dc_retry.get().strip() or '3')),
                 })
                 # 老版本遗留字段，统一清掉
                 for _k in ('sample_a_key', 'sample_b_key', 'stop_key', 'mode',
