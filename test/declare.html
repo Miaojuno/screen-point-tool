@@ -1,15 +1,17 @@
 <!DOCTYPE html>
 <!--
- * @Description: 宣战连点测试页（连点「确认宣战」→ 弹框出现 → 点「是」）
+ * @Description: 宣战连点测试页（入口按钮 → 宣战框「确认宣战」→ 确认弹框 → 回车/「是」）
+ *               三段式：模拟真实流程——活动没到时间时点入口按钮没反应；到时间后点开宣战框，
+ *               框里的「确认宣战」正好落在入口按钮的同一屏幕位置；继续点它弹出确认弹框。
  * @Author: chenjiex
  * @Date: 2026-11-07
- * @Version: 1.0
+ * @Version: 2.0
 -->
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>宣战连点 · 弹框确认测试</title>
+<title>宣战连点 · 三段式测试</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0c10'/%3E%3Cpath d='M16 7v18M16 7l-5 5M16 7l5 5' stroke='%23ff8a5c' stroke-width='2' fill='none'/%3E%3C/svg%3E" />
 <style>
   *, *::before, *::after { box-sizing: border-box; }
@@ -33,7 +35,7 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 14px;
+    gap: 12px;
     padding: 10px 18px;
     background: linear-gradient(180deg, rgba(32, 24, 20, .97), rgba(16, 12, 10, .93));
     border-bottom: 1px solid rgba(200, 120, 74, .28);
@@ -62,7 +64,7 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 8px;
     margin-left: auto;
   }
 
@@ -88,6 +90,7 @@
     border: 0;
     outline: none;
   }
+  .field input.wide { width: 86px; text-align: center; }
   .field .unit { color: #857c6d; }
 
   .btn {
@@ -132,6 +135,7 @@
   }
   .status.a { color: #ffd77a; border-color: rgba(255, 215, 122, .45); background: rgba(255, 215, 122, .1); }
   .status.b { color: #ff9a9a; border-color: rgba(255, 130, 130, .45); background: rgba(255, 80, 80, .12); }
+  .status.c { color: #8dffc0; border-color: rgba(141, 255, 192, .45); background: rgba(60, 200, 120, .12); }
   .status.wait { color: #8fd6ff; border-color: rgba(143, 214, 255, .42); background: rgba(80, 170, 255, .12); }
 
   /* ---------- 舞台 ---------- */
@@ -147,12 +151,63 @@
     transform-origin: 0 0;
     border-radius: 3px;
     box-shadow: 0 20px 70px rgba(0, 0, 0, .8), 0 0 0 1px rgba(200, 120, 74, .28);
+    --fade: 0ms;
   }
 
+  /* ---------- 入口画面：活动没到时间时停在这里 ---------- */
+  .layer-entry {
+    position: absolute;
+    inset: 0;
+    background-color: #6f5a3c;
+    background-image:
+      radial-gradient(900px 560px at 50% -12%, rgba(255, 238, 204, .18), transparent 70%),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='207' height='240'%3E%3Cg fill='none' stroke='%23282418' stroke-width='3'%3E%3Cpath d='M69 0 L138 0 L172.5 60 L138 120 L69 120 L34.5 60 Z'/%3E%3Cpath d='M-34.5 120 L34.5 120 L69 180 L34.5 240 L-34.5 240 L-69 180 Z'/%3E%3Cpath d='M172.5 120 L241.5 120 L276 180 L241.5 240 L172.5 240 L138 180 Z'/%3E%3C/g%3E%3C/svg%3E");
+    background-size: auto, 207px 240px;
+  }
+  .stage:not(.state-pre) .layer-entry { visibility: hidden; }
+
+  .entry-panel {
+    position: absolute;
+    left: 126px; top: 196px; width: 548px; height: 290px;
+    background: linear-gradient(180deg, rgba(52, 58, 46, .98), rgba(30, 34, 28, .98));
+    border: 2px solid #b9b6a6;
+    border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .6);
+  }
+  .entry-title {
+    position: absolute; left: 0; right: 0; top: 9px;
+    text-align: center;
+    font-size: 20px; font-weight: 700; letter-spacing: .2em;
+    color: #f0e4cc;
+    text-shadow: 0 0 6px #000, 0 2px 2px #000;
+  }
+  .entry-art {
+    position: absolute; left: 22px; top: 48px; width: 190px; height: 128px;
+    border-radius: 6px;
+    background: linear-gradient(160deg, #6c7f5a, #2c3a2b 60%, #17201a);
+    border: 1px solid #9aa38c;
+  }
+  .entry-rows { position: absolute; left: 232px; top: 50px; right: 24px; }
+  .entry-row {
+    display: flex; align-items: center; height: 30px;
+    font-size: 15px; color: #e8dfc8;
+  }
+  .entry-row span { flex: none; width: 78px; color: #bfe9a8; font-weight: 700; }
+  .entry-row b {
+    flex: 1; margin-left: 8px; padding-left: 8px;
+    height: 24px; line-height: 22px; font-weight: 500;
+    background: #181c18; border: 1px solid #5a5f52;
+  }
+
+  /* ---------- 宣战框（截图） ---------- */
   .layer-a {
     position: absolute;
     inset: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--fade) ease-out;
   }
+  .stage:not(.state-pre) .layer-a { opacity: 1; }
   .layer-a img {
     display: block;
     width: 766px;
@@ -176,10 +231,25 @@
     pointer-events: none;
     z-index: 5;
   }
-  .stage.state-b .dialog {
+  .stage.state-confirm .dialog {
     opacity: 1;
     pointer-events: auto;
   }
+
+  /* 宣战成功后按钮变灰「取消宣战」（覆盖在截图的按钮上） */
+  .done-btn {
+    position: absolute;
+    z-index: 9;
+    left: 204px; top: 391px; width: 137px; height: 33px;
+    display: none; align-items: center; justify-content: center;
+    background: linear-gradient(180deg, #5a5f66, #2f3338);
+    border: 2px solid #a8adb3;
+    border-radius: 5px;
+    color: #d8dce0;
+    font-size: 16px; font-weight: 700; letter-spacing: 1px;
+    text-shadow: 0 0 3px #000, 1px 1px 0 #000, -1px -1px 0 #000;
+  }
+  .stage.state-done .done-btn { display: flex; }
 
   /* ---------- 点击热区 ---------- */
   .hotspot {
@@ -194,17 +264,35 @@
   .hotspot:focus-visible { outline: 2px solid rgba(255, 190, 120, .8); outline-offset: 2px; }
   .hotspot:disabled { cursor: default; }
 
-  /* 确认按钮：137x33，中心 (272, 407) —— 由截图红色区域自动量出 */
-  #hotConfirm { left: 204px; top: 391px; width: 137px; height: 33px; }
+  /* 入口按钮与「确认宣战」是同一块屏幕位置：left/top/width/height 完全相同 */
+  #hotEntry, #hotConfirm { left: 204px; top: 391px; width: 137px; height: 33px; }
   /* 「是」按钮：98x32，中心 (336, 209) */
   #hotYes { left: 287px; top: 193px; width: 98px; height: 32px; display: none; }
   /* 「否」按钮：98x32，中心 (452, 202) */
   #hotNo { left: 404px; top: 186px; width: 98px; height: 32px; display: none; }
-  .stage.state-b #hotYes,
-  .stage.state-b #hotNo { display: block; }
+
+  .stage.state-pre #hotConfirm { display: none; }
+  .stage.state-confirm #hotConfirm, .stage.state-done #hotConfirm { display: none; }
+  .stage.state-confirm #hotYes, .stage.state-confirm #hotNo { display: block; }
+
+  /* 入口按钮是画出来的（没有这部分的截图）：红底黄字，和「确认宣战」同一风格 */
+  #hotEntry {
+    display: none;
+    align-items: center; justify-content: center;
+    background: linear-gradient(180deg, #d0232f, #8f0f1a);
+    border: 2px solid #f0c07d;
+    color: #ffe08a;
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    font-size: 17px; font-weight: 700; letter-spacing: 2px;
+    text-shadow: 0 0 3px #000, 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000;
+    box-shadow: inset 0 0 8px rgba(0, 0, 0, .5);
+  }
+  .stage.state-pre #hotEntry { display: flex; }
+  #hotEntry.no-text { letter-spacing: 0; }   /* 入口没有文字：只画一个图标 */
 
   /* 调试：显示热区 */
-  body.show-zone .hotspot { outline: 1px dashed rgba(70, 255, 215, .85); background: rgba(70, 255, 215, .10); }
+  body.show-zone .hotspot { outline: 1px dashed rgba(70, 255, 215, .85); background-color: rgba(70, 255, 215, .10); }
+  body.show-zone .done-btn { outline: 1px dashed rgba(70, 255, 215, .85); }
 
   /* 提示条 */
   .toast {
@@ -292,6 +380,7 @@
     pointer-events: none;
     animation: rip .75s ease-out forwards;
   }
+  .ripple.ok { border-color: #1de22c; }
   @keyframes rip {
     0%   { opacity: 1; transform: scale(.45); }
     100% { opacity: 0; transform: scale(1.5); }
@@ -302,8 +391,8 @@
   <header class="bar">
     <div class="brand">
       <span class="dot"></span>
-      <h1>宣战连点 · 弹框确认测试</h1>
-      <span class="sub">连点「确认宣战」，弹框出现后自动点「是」</span>
+      <h1>宣战连点 · 三段式测试</h1>
+      <span class="sub">点开宣战框 → 连点「确认宣战」→ 弹框后回车</span>
     </div>
 
     <div class="controls">
@@ -312,24 +401,54 @@
         <input id="delay" type="number" min="0" max="3600" step="1" value="5" />
         <span class="unit">秒</span>
       </label>
+      <label class="field" title="到时间之前，入口按钮上的文字。按你游戏里的实际文字填；留空＝入口位置没有文字（地图地块之类）">
+        入口按钮文字
+        <input id="entryText" class="wide" type="text" maxlength="8" value="宣战" />
+      </label>
+      <label class="field" title="宣战框从透明到完全显示用多久。&gt;0 时前几帧文字读不清，但按钮已经能点">
+        宣战框淡入
+        <input id="fade" type="number" min="0" max="3000" step="50" value="0" />
+        <span class="unit">ms</span>
+      </label>
+      <label class="field" title="点开宣战框后，隔多久画面才真的切过去（模拟游戏卡顿）">
+        画面延迟
+        <input id="lag" type="number" min="0" max="3000" step="50" value="0" />
+        <span class="unit">ms</span>
+      </label>
       <button id="startBtn" class="btn primary" type="button">开始</button>
       <button id="resetBtn" class="btn" type="button">重置</button>
       <label class="switch"><input id="showZone" type="checkbox" /> 显示热区</label>
-      <span class="hint">原图坐标　确认宣战 <b>272,407</b>　是 <b>336,209</b></span>
-      <span id="status" class="status a">状态 A · 未开放，点击无效</span>
+      <span class="hint">入口 = 「确认宣战」同一位置 <b>272,407</b>　是 <b>336,209</b></span>
+      <span id="status" class="status wait">未到开放时间 · 点入口无效</span>
     </div>
   </header>
 
   <main id="viewport" class="viewport">
-    <div id="stage" class="stage">
+    <div id="stage" class="stage state-pre">
+      <!-- 入口画面：活动没到时间时停在这里（这部分没有截图，用页面画出来） -->
+      <div class="layer-entry">
+        <div class="entry-panel">
+          <div class="entry-title">领土信息</div>
+          <div class="entry-art"></div>
+          <div class="entry-rows">
+            <div class="entry-row"><span>领主</span><b>玛雅大陆</b></div>
+            <div class="entry-row"><span>等级</span><b>低级领土</b></div>
+            <div class="entry-row"><span>繁荣度</span><b>4500</b></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 宣战框（截图） -->
       <div class="layer-a">
-        <img id="imgA" src="./assets/declare-panel.jpg" alt="宣战面板" draggable="false" />
+        <img id="imgA" src="./assets/declare-panel.jpg" alt="宣战框" draggable="false" />
       </div>
 
       <!-- 确认弹框（第二张截图裁出的弹框区域） -->
       <div class="dialog" id="dialog"></div>
+      <div class="done-btn">取消宣战</div>
 
-      <!-- 不可见点击区 -->
+      <!-- 点击热区 -->
+      <button id="hotEntry" class="hotspot" type="button" aria-label="入口按钮">宣战</button>
       <button id="hotConfirm" class="hotspot" type="button" aria-label="确认宣战"></button>
       <button id="hotYes" class="hotspot" type="button" aria-label="是"></button>
       <button id="hotNo" class="hotspot" type="button" aria-label="否"></button>
@@ -355,10 +474,10 @@
   var traceCount = document.getElementById('traceCount');
   var traceN = 0;
   var LABELS = {
-    hotConfirm: '确认宣战', hotYes: '是', hotNo: '否',
-    startBtn: '开始', resetBtn: '重置', delay: '延迟输入框', showZone: '显示热区'
+    hotEntry: '入口按钮', hotConfirm: '确认宣战', hotYes: '是', hotNo: '否',
+    startBtn: '开始', resetBtn: '重置', showZone: '显示热区',
+    delay: '延迟输入框', entryText: '入口文字框', fade: '淡入输入框', lag: '延迟输入框'
   };
-  var HOTS = { hotConfirm: 1, hotYes: 1, hotNo: 1 };
 
   function traceName(el) {
     if (!el) return '页面';
@@ -370,7 +489,7 @@
     return (el.tagName || '?').toLowerCase();
   }
 
-  function addTrace(ev) {
+  function addTrace(ev, hit) {
     traceN += 1;
     traceCount.textContent = traceN;
     var d = new Date();
@@ -378,48 +497,56 @@
              String(d.getMinutes()).padStart(2, '0') + ':' +
              String(d.getSeconds()).padStart(2, '0') + '.' +
              String(d.getMilliseconds()).padStart(3, '0');
-    var hit = !!(ev.target && HOTS[ev.target.id]);
     var li = document.createElement('li');
     if (!hit) li.className = 'miss';
     li.innerHTML = '<span class="t">' + ts + '</span>  ' +
                    '<span class="n">' + traceName(ev.target) + '</span>  ' +
-                   ev.clientX + ',' + ev.clientY;
+                   Math.round(ev.clientX) + ',' + Math.round(ev.clientY);
     traceList.insertBefore(li, traceList.firstChild);
     while (traceList.children.length > 40) {
       traceList.removeChild(traceList.lastChild);
     }
 
     var r = document.createElement('div');
-    r.className = 'ripple';
+    r.className = 'ripple' + (hit ? ' ok' : '');
     r.style.left = ev.clientX + 'px';
     r.style.top = ev.clientY + 'px';
-    r.style.borderColor = hit ? '#1de22c' : '#ff5f5f';
     document.body.appendChild(r);
     setTimeout(function () {
       if (r.parentNode) r.parentNode.removeChild(r);
     }, 780);
   }
 
-  // 用捕获阶段记录，保证即使页面逻辑阻止冒泡也能看到"点过哪"
-  document.addEventListener('click', addTrace, true);
-
   var viewport = document.getElementById('viewport');
   var stage = document.getElementById('stage');
   var statusEl = document.getElementById('status');
   var delayInput = document.getElementById('delay');
+  var entryInput = document.getElementById('entryText');
+  var fadeInput = document.getElementById('fade');
+  var lagInput = document.getElementById('lag');
   var startBtn = document.getElementById('startBtn');
   var resetBtn = document.getElementById('resetBtn');
   var showZone = document.getElementById('showZone');
   var toastEl = document.getElementById('toast');
+  var hotEntry = document.getElementById('hotEntry');
   var hotConfirm = document.getElementById('hotConfirm');
   var hotYes = document.getElementById('hotYes');
   var hotNo = document.getElementById('hotNo');
   var imgA = document.getElementById('imgA');
 
+  /* ---------- 状态 ----------
+   * pre     停在入口画面。没到开放时间时，点入口按钮没有任何反应
+   * panel   宣战框已弹出，「确认宣战」和入口按钮在同一位置
+   * confirm 确认弹框（回车 或 点「是」都算确认）
+   * done    已宣战
+   */
+  var state = 'pre';
   var opened = false;        // 是否已到开放时间
+  var opening = false;       // 画面延迟期间，防止重复排定"弹出宣战框"
   var timerId = null;
   var tickerId = null;
   var toastId = null;
+  var openTimerId = null;
 
   /* ---------- 布局：等比缩放并居中 ---------- */
   function layout() {
@@ -432,20 +559,35 @@
     stage.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
   }
 
-  /* ---------- 状态 ---------- */
-  function setDialog(show) {
-    stage.classList.toggle('state-b', show);
-    statusEl.className = 'status ' + (show ? 'b' : (opened ? 'a' : 'wait'));
-    if (show) {
-      statusEl.textContent = '状态 B · 确认弹框（点「是」结束）';
+  /* ---------- 状态切换 ---------- */
+  function setState(next) {
+    state = next;
+    stage.className = 'stage state-' + next;
+    renderStatus();
+  }
+
+  function renderStatus() {
+    if (state === 'done') {
+      statusEl.className = 'status c';
+      statusEl.textContent = '已宣战 · 点「开始」可重测';
+    } else if (state === 'confirm') {
+      statusEl.className = 'status b';
+      statusEl.textContent = '确认弹框 · 回车 或 点「是」';
+    } else if (state === 'panel') {
+      statusEl.className = 'status a';
+      statusEl.textContent = '宣战框已弹出 · 点「确认宣战」';
     } else if (opened) {
-      statusEl.textContent = '状态 A · 已开放，可点击';
+      statusEl.className = 'status a';
+      statusEl.textContent = '已开放 · 点入口按钮弹出宣战框';
+    } else {
+      statusEl.className = 'status wait';
+      statusEl.textContent = '未到开放时间 · 点入口无效';
     }
   }
 
   function setWaitStatus(left) {
     statusEl.className = 'status wait';
-    statusEl.textContent = left + 's 后开放（现在点击无效）';
+    statusEl.textContent = left + 's 后开放（现在点入口无效）';
   }
 
   function toast(text) {
@@ -458,22 +600,45 @@
   function clearTimers() {
     if (timerId) { clearTimeout(timerId); timerId = null; }
     if (tickerId) { clearInterval(tickerId); tickerId = null; }
+    if (openTimerId) { clearTimeout(openTimerId); openTimerId = null; }
+    opening = false;
+  }
+
+  function num(el, max) {
+    var v = Number(el.value);
+    if (!Number.isFinite(v)) v = 0;
+    return Math.min(Math.max(Math.round(v), 0), max);
+  }
+
+  /* ---------- 入口按钮文字 ---------- */
+  function applyEntryText() {
+    var t = entryInput.value.trim();
+    hotEntry.textContent = t || '⚔';
+    hotEntry.classList.toggle('no-text', !t);
+  }
+
+  function dropFocus() {
+    // 点完控制按钮立刻让它失焦：否则焦点留在「开始」上时，工具发来的回车会把「开始」
+    // 再触发一次，整个测试被悄悄重置，看上去像是工具出了问题。
+    var el = document.activeElement;
+    if (el && el !== document.body && el.blur) el.blur();
   }
 
   /* ---------- 计时 ---------- */
   function start() {
-    var raw = Number(delayInput.value);
-    var sec = Number.isFinite(raw) ? Math.round(raw) : 5;
-    sec = Math.min(Math.max(sec, 0), 3600);
+    var sec = num(delayInput, 3600);
     delayInput.value = sec;
+    applyEntryText();
+    stage.style.setProperty('--fade', num(fadeInput, 3000) + 'ms');
+    dropFocus();
 
     clearTimers();
-    setDialog(false);
+    setState('pre');
 
     if (sec === 0) {
       opened = true;
-      setDialog(false);
-      toast('已开放：现在点击「确认宣战」会弹出确认框');
+      renderStatus();
+      toast('已开放：现在点入口按钮会弹出宣战框');
       return;
     }
 
@@ -484,23 +649,35 @@
 
     tickerId = setInterval(function () {
       left = Math.max(left - 1, 0);
-      if (left > 0) setWaitStatus(left);
+      if (left > 0 && !opened) setWaitStatus(left);
     }, 1000);
 
     timerId = setTimeout(function () {
       opened = true;
-      setDialog(false);
-      toast('已开放：现在点击「确认宣战」会弹出确认框');
+      renderStatus();
+      toast('已开放：现在点入口按钮会弹出宣战框');
     }, sec * 1000);
   }
 
   function reset() {
     clearTimers();
+    dropFocus();
     opened = false;
-    setDialog(false);
-    statusEl.className = 'status a';
-    statusEl.textContent = '状态 A · 未开放，点击无效';
+    setState('pre');
     toast('已重置为未开放状态');
+  }
+
+  /* ---------- 三个阶段 ---------- */
+  function openPanel() {
+    opening = false;
+    if (state !== 'pre') return;     // 画面延迟期间已经重置过
+    setState('panel');
+    toast('宣战框已弹出：请点「确认宣战」');
+  }
+
+  function accept() {
+    setState('done');
+    toast('已确认 · 宣战成功，弹框关闭');
   }
 
   /* ---------- 事件 ---------- */
@@ -510,29 +687,56 @@
   showZone.addEventListener('change', function () {
     document.body.classList.toggle('show-zone', showZone.checked);
   });
+  entryInput.addEventListener('input', applyEntryText);
 
-  hotConfirm.addEventListener('click', function () {
+  // ① 入口按钮：没到时间点了没反应；到时间后点开宣战框
+  hotEntry.addEventListener('click', function () {
+    if (state !== 'pre') return;
     if (!opened) {
       toast('还没到开放时间，这次点击无效');
       return;
     }
-    if (stage.classList.contains('state-b')) return;   // 弹框已在
-    setDialog(true);
+    if (opening) return;
+    var lag = num(lagInput, 3000);
+    if (lag > 0) {
+      opening = true;              // 按钮已经点下了，画面却还没切过去
+      openTimerId = setTimeout(openPanel, lag);
+    } else {
+      openPanel();
+    }
+  });
+
+  // ② 「确认宣战」：弹出确认弹框
+  hotConfirm.addEventListener('click', function () {
+    if (state !== 'panel') return;
+    setState('confirm');
     toast('已弹出确认框：是否要确认宣战?');
   });
 
-  hotYes.addEventListener('click', function () {
-    setDialog(false);
-    opened = false;
-    statusEl.className = 'status a';
-    statusEl.textContent = '状态 A · 已宣战（点「开始」可重测）';
-    toast('已点击「是」· 宣战成功，弹框关闭');
+  // ③ 确认弹框：回车（工具发的就是回车）或点「是」
+  function onYes() {
+    if (state === 'confirm') accept();
+  }
+  hotYes.addEventListener('click', onYes);
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
+    // 只在确认弹框阶段响应；其余阶段的回车一律拦掉，不让它落到某个还留着焦点的按钮上
+    e.preventDefault();
+    if (state === 'confirm') accept();
   });
-
   hotNo.addEventListener('click', function () {
-    setDialog(false);
+    if (state !== 'confirm') return;
+    setState('panel');
     toast('已点击「否」· 弹框关闭');
   });
+
+  // 用捕获阶段记录，保证即使页面逻辑阻止冒泡也能看到"点过哪"
+  document.addEventListener('click', function (e) {
+    var id = e.target && e.target.id;
+    var inPlay = { hotEntry: state === 'pre', hotConfirm: state === 'panel',
+                   hotYes: state === 'confirm', hotNo: state === 'confirm' };
+    addTrace(e, !!(id && inPlay[id]));
+  }, true);
 
   imgA.addEventListener('error', function () {
     toast('图片加载失败：' + imgA.getAttribute('src'));
@@ -544,9 +748,8 @@
   window.addEventListener('resize', layout);
 
   layout();
-  setDialog(false);
-  statusEl.className = 'status a';
-  statusEl.textContent = '状态 A · 未开放，点击无效';
+  applyEntryText();
+  setState('pre');
 })();
 </script>
 </body>

@@ -57,11 +57,19 @@ class LockBadge:
     BG = '#0d0d18'
 
     def __init__(self, master, x: int, y: int, snapshot_provider=None,
-                 title: str = '鼠标已锁定 · 连点中'):
+                 title='鼠标已锁定 · 连点中', bottom_gap=44, phase_titles=None):
+        """
+        bottom_gap：提示条底边与锁定点之间留多少像素。要盖住取样框的最大半高，
+            否则提示条会被一起抓进取样框（宣战连点的取样框最大放大到 440x116）。
+        phase_titles：{阶段: 标题}。快照里的 phase 变化时自动换标题（宣战连点用它
+            区分"预连点中"和"等待弹框"）；不传则标题固定。
+        """
         self._snapshot = snapshot_provider or (lambda: {})
         self._alive = True
         self._after_id = None
-        self._text = title
+        self._bottom_gap = max(8, int(bottom_gap))
+        self._phase_titles = dict(phase_titles or {})
+        self._phase = None
 
         self.root = tk.Toplevel(master)
         self.root.overrideredirect(True)
@@ -82,7 +90,7 @@ class LockBadge:
         )
         self._dot = self.canvas.create_oval(10, 11, 20, 21, fill=COLOR_RUN, outline='')
         self._title = self.canvas.create_text(
-            27, self.H // 2, text=self._text, anchor='w',
+            27, self.H // 2, text=title, anchor='w',
             fill='#e8e8f0', font=('Microsoft YaHei', 9, 'bold')
         )
         self._info = self.canvas.create_text(
@@ -90,9 +98,10 @@ class LockBadge:
             fill='#9a9ab0', font=('Consolas', 9)
         )
 
-        # 放在锁定点上方，留出足够间距，避免遮挡取样框（否则会被一起抓进画面）
+        # 放在锁定点上方，下方留出 bottom_gap，避免遮挡取样框（否则会被一起抓进画面）
         px = max(0, x - self.W // 2)
-        py = y - self.H - 44 if y > self.H + 52 else y + 30
+        py = (y - self.H - self._bottom_gap
+              if y > self.H + self._bottom_gap + 8 else y + 30)
         self.root.geometry(f'+{px}+{py}')
         self.root.update_idletasks()
 
@@ -107,7 +116,16 @@ class LockBadge:
             state = snap.get('state', 'idle')
             clicks = snap.get('clicks', 0)
             sim = snap.get('sim', 0.0)
-            if state == 'unknown':
+            phase = snap.get('phase')
+            if phase != self._phase:
+                self._phase = phase
+                text = self._phase_titles.get(phase)
+                if text:
+                    self.canvas.itemconfig(self._title, text=text)
+            if phase == 'pre' and state in ('click', 'armed'):
+                # 预连点阶段没有"像不像"可显示（读到什么都会点击），只报点击次数
+                self.canvas.itemconfig(self._info, text=f'×{clicks}')
+            elif state == 'unknown':
                 self.canvas.itemconfig(self._info, text=f'×{clicks}  识别中')
             else:
                 self.canvas.itemconfig(self._info, text=f'×{clicks}  {sim:.2f}')

@@ -150,16 +150,16 @@ py -3 -m nuitka --standalone --onefile --windows-disable-console --output-filena
 | `utils.py` | Win32 API 封装，纯工具函数 | `get_mouse_pos`, `get_screen_info`, `move_mouse` 等 |
 | `tracker.py` | 定位模式悬浮窗 + 收藏命名弹框 | `TrackerWindow` |
 | `mask.py` | 定位时全屏半透明蒙罩，防止点击穿透 | `MaskOverlay` |
-| `point_label.py` | 屏幕常驻十字准星（含空心十字交互） | `PointLabel` |
+| `point_label.py` | 屏幕常驻十字准星（含空心十字交互）。注意它是置顶的分层窗口，会被抓屏合成进画面——连点运行期间由 `App._suppress_labels` 统一隐藏 | `PointLabel` |
 | `bookmark_manager.py` | 收藏面板 UI、分组筛选、点位高亮 | `BookmarkManager` |
 | `main_window.py` | 无边框主工具栏 UI、强制置顶、连点状态显示 | `MainWindow` |
 | `vision.py` | ROI 抓屏（GDI BitBlt + DIB）与文字形状特征提取，无第三方依赖 | `ScreenGrabber`, `TextProbe`, `profile_similarity` |
 | `signup_clicker.py` | 报名连点引擎：锁定鼠标、点前文字校验、文字变更即停、判定日志 | `SignupClicker` |
-| `signup_ui.py` | 锁定效果提示徽标、实时判定日志窗口、取样框预览 | `LockBadge`, `SignupLogWindow`, `RoiPreview` |
+| `signup_ui.py` | 锁定效果提示徽标（可按阶段换标题）、实时判定日志窗口、取样框预览 | `LockBadge`, `SignupLogWindow`, `RoiPreview` |
 | `wininput.py` | SendInput 鼠标/键盘注入、窗口标题与前台窗口查询（两个连点功能共用） | `send_left_click`, `send_key`, `foreground_hwnd` |
-| `declare_clicker.py` | 宣战连点引擎：OCR 判定「确认宣战」、OCR 确认弹框（读「是否要确认宣战」）、回车确认 + 一次成功复核 | `DeclareClicker` |
-| `ocr.py` | RapidOCR 封装（单行识别、关键词裁决、取样框自适应辅助、调试截图），两个连点共用引擎 | `OcrRechecker`, `get_rechecker`, `get_declare_rechecker` |
-| `main.py` | 模块组装、事件路由、快捷键监听、全局悬停检测、鼠标连点线程 | `App` |
+| `declare_clicker.py` | 宣战连点引擎（两阶段）：阶段一在入口位置预连点（OCR 只拦成功词/否决词）→ 读到完整「确认宣战」转阶段二（读到才点）→ OCR 确认弹框（读「是否要确认宣战」）→ 回车确认 + 三路信号复核；形状比对兜底没有阶段一 | `DeclareClicker`, `PHASE_PRE`, `PHASE_CONFIRM`, `ROI_SIZES` |
+| `ocr.py` | RapidOCR 封装（单行识别、关键词裁决、整块识别、调试截图），两个连点共用引擎 | `OcrRechecker`, `get_rechecker`, `get_declare_rechecker` |
+| `main.py` | 模块组装、事件路由、快捷键监听、全局悬停检测、鼠标连点线程；连点运行期间隐藏全部点位标记（准星会被抓屏抓进画面）并在结束后恢复 | `App` |
 
 ### 6.2 配置持久化格式
 

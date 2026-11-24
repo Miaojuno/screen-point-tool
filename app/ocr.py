@@ -2,11 +2,12 @@
 @Description: 连点判定的 RapidOCR 封装——形状判定"文字已变"后读一次按钮文字，或每帧
               直读按钮文字做语义判定。报名连点与宣战连点共用同一份引擎，只是关键词不同：
               报名：读到成功词确认停止；明确读回目标词判定误停并允许重新唤起。
-              宣战：读到目标词才点击；读到成功词说明按钮已不是可宣战状态，立即停止。
+              宣战：预连点阶段读到**完整**目标词（reads_full）说明宣战框已弹出；确认阶段
+              读到目标词才点击；两阶段读到成功词都说明按钮已不是可宣战状态，立即停止。
               RapidOCR 为可选依赖：未安装时本模块自动退化为不可用，行为与无 OCR 完全一致。
 @Author: chenjiex
 @Date: 2026-11-14
-@Version: 1.1
+@Version: 1.2
 """
 
 import os
@@ -83,6 +84,28 @@ class OcrRechecker:
         self.timeout = float(timeout)
 
         self._last_dump = 0.0       # 上次落盘时间（限频用）
+
+    @property
+    def full(self) -> str:
+        """目标词里最完整的一个（按钮的完整文字，如「确认宣战」）。"""
+        return max(self.target, key=len) if self.target else ''
+
+    def reads_full(self, text: str) -> bool:
+        """是否读到**完整**目标词，而不是它的残片（「确认宣战」而不是「宣战」）。
+
+        宣战连点用它区分"还在入口按钮上"和"宣战框已经弹出"：目标词表里的「宣战」
+        既是完整目标词的子串，也可能单独出现在入口按钮上，只有读到完整的那一个
+        才算数。与完整目标词等长的短读出按位对上一半以上也算（「X认宣战」→「确认宣战」），
+        口径与 verdict 的宽松匹配一致。
+        """
+        k = self.full
+        t = self._norm(text)
+        if not k or not t:
+            return False
+        if k in t:
+            return True
+        return (len(t) == len(k) >= 2
+                and sum(1 for a, b in zip(t, k) if a == b) * 2 >= len(k))
 
     # ------------------------------------------------------------------ 引擎
 

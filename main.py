@@ -57,7 +57,8 @@ from app.bookmark_manager import BookmarkManager
 from app.point_label import PointLabel
 from app.config_manager import ConfigManager
 from app.mask import MaskWindow
-from app.declare_clicker import DeclareClicker
+from app.declare_clicker import (DeclareClicker, PHASE_CONFIRM, PHASE_PRE,
+                                 ROI_SIZES as DECLARE_ROI_SIZES)
 from app.signup_clicker import SignupClicker
 from app.signup_ui import LockBadge, RoiPreview, SignupLogWindow
 from app.utils import (get_mouse_pos, get_screen_at, parse_hotkey,
@@ -72,6 +73,10 @@ MOUSE_BTN_MAP = {
     '中键': 'middle',
     '左键': 'left',
 }
+
+# 隐藏点位标记之后、开始抓屏之前等多久（秒）。撤掉窗口后 DWM 要再合成一两帧，
+# 抓屏画面里才是干净的；取 80ms 约等于 60Hz 下留足 4 帧。
+LABEL_HIDE_SETTLE = 0.08
 
 
 class App:
@@ -114,6 +119,8 @@ class App:
         self.main_win.show_dropdown()
         self.bookmark_mgr.show()
 
+        # 连点运行期间为 True：此时一律不显示点位标记（见 _suppress_labels）
+        self._labels_suppressed = False
         self.labels: dict[str, PointLabel] = {}
         self._migrate_point_coords()
         self._load_labels()
@@ -142,7 +149,7 @@ class App:
             on_run_stop=self._on_signup_run_stop
         )
 
-        # 宣战连点（OCR 连点「确认宣战」→ 上方出现弹框后自动发送回车确认）
+        # 宣战连点（在入口点位预连点 → OCR 读到「确认宣战」转确认 → 弹框后自动发送回车确认）
         self._declare_badge = None
         self.declare_log = SignupLogWindow(self.main_win.root, title='宣战连点日志')
         self.declare_clicker = DeclareClicker(
@@ -230,7 +237,31 @@ class App:
             on_update=self.cfg.update_point
         )
         self.labels[pt['id']] = lbl
-        lbl.show()
+        self._show_label(lbl)
+
+    def _show_label(self, lbl):
+        """显示点位标记；连点运行期间一律压住不显示（见 _suppress_labels）。"""
+        if not self._labels_suppressed:
+            lbl.show()
+
+    def _suppress_labels(self, on: bool) -> None:
+        """连点运行期间隐藏全部点位标记，结束后按"可见性 + 当前分组"恢复。
+
+        标记是置顶的分层窗口，Win11 的 BitBlt(SRCCOPY) 会把它合成进抓屏画面：
+        真实游戏的落盘图里，「确认宣战」正中就压着一道绿十字——同一次运行里小取样框
+        只读出「认」「确认」；合成按钮上实测置信度也从 0.99 掉到 0.94~0.97。
+        另外标记的不透明像素是真实窗口：鼠标压在上面时 WindowFromPoint 取到的是标记
+        而不是游戏（宣战连点回车前的前台校验会校验错对象），落在标记线上的点击也
+        会被标记吃掉。所以抓屏前先把标记全部撤掉；运行期间任何"显示标记"的入口
+        都走 _show_label 被压住。
+        """
+        self._labels_suppressed = on
+        if on:
+            for lbl in self.labels.values():
+                lbl.hide()
+            time.sleep(LABEL_HIDE_SETTLE)
+        else:
+            self.handle_group_changed(self._current_group_id)
 
     def _destroy_label(self, pid):
         lbl = self.labels.pop(pid, None)
@@ -245,7 +276,7 @@ class App:
                 if pt:
                     self._create_label(pt)
             else:
-                lbl.show()
+                self._show_label(lbl)
         else:
             if lbl:
                 lbl.hide()
@@ -333,7 +364,13 @@ class App:
             return
         self.roi_preview.hide()          # 取样抓屏不能被预览框污染
         self.signup_log.show((x, y))
-        if not self.signup_clicker.start(x, y):
+        self._suppress_labels(True)      # 点位标记同样会被抓进取样框，运行期间隐藏
+        try:
+            started = self.signup_clicker.start(x, y)
+        finally:
+            if not self.signup_clicker.is_running:
+                self._suppress_labels(False)     # 没跑起来（失败或异常）：立刻恢复标记
+        if not started:
             self.signup_log.set_status('启动失败，请查看日志', '#ff5f5f')
             return
         # 注意：连点运行期间不再闪现取样范围预览框（RoiPreview）——它的边框
@@ -354,6 +391,7 @@ class App:
             '运行中：已按当前位置取样，每次点击前判定「报名」（Esc 停止）', '#1de22c')
 
     def _on_signup_run_stop(self):
+        self._suppress_labels(False)     # 恢复点位标记
         if self._signup_badge:
             self._signup_badge.close()
             self._signup_badge = None
@@ -368,7 +406,7 @@ class App:
         return self.cfg.get_settings().get('declare_clicker') or {}
 
     def handle_declare_start(self):
-        """取样 + 开始：鼠标在哪就取哪儿，一步完成。"""
+        """开始：鼠标在哪就以哪为点位（入口按钮，与「确认宣战」同一位置）。"""
         if self.declare_clicker.is_running:
             return
         if self.signup_clicker.is_running:
@@ -377,8 +415,16 @@ class App:
             return
         x, y = get_mouse_pos()
         self.declare_log.show((x, y))
-        self.declare_log.set_status('取样并启动中…', '#ffb45c')
-        if not self.declare_clicker.start(x, y):
+        self.declare_log.set_status('启动中…', '#ffb45c')
+        # 点位标记会被抓进取样框/检测带，而且鼠标压在标记上时取到的窗口句柄是标记
+        # 而不是游戏（回车前的前台校验要用它）——必须先撤掉再启动。
+        self._suppress_labels(True)
+        try:
+            started = self.declare_clicker.start(x, y)
+        finally:
+            if not self.declare_clicker.is_running:
+                self._suppress_labels(False)     # 没跑起来（失败或异常）：立刻恢复标记
+        if not started:
             self.declare_log.set_status('启动失败，请查看日志', '#ff5f5f')
 
     def handle_declare_stop(self):
@@ -391,12 +437,18 @@ class App:
             self._declare_badge.close()
         self._declare_badge = LockBadge(
             self.main_win.root, x, y, snapshot_provider=snapshot_provider,
-            title='宣战连点 · 等待弹框'
+            title='宣战连点 · 预连点中',
+            phase_titles={PHASE_PRE: '宣战连点 · 预连点中',
+                          PHASE_CONFIRM: '宣战连点 · 等待弹框'},
+            # 取样框最大能放大到 440x116，提示条要整个让出它的上半部分
+            bottom_gap=DECLARE_ROI_SIZES[-1][1] // 2 + 8,
         )
         self.declare_log.set_status(
-            '运行中：连点「确认宣战」，弹框出现后自动按回车确认', '#1de22c')
+            '运行中：先预连点，宣战框弹出后连点「确认宣战」并等确认弹框（Esc 停止）',
+            '#1de22c')
 
     def _on_declare_run_stop(self):
+        self._suppress_labels(False)     # 恢复点位标记
         if self._declare_badge:
             self._declare_badge.close()
             self._declare_badge = None
@@ -528,7 +580,7 @@ class App:
                     if not lbl:
                         self._create_label(pt)
                     else:
-                        lbl.show()
+                        self._show_label(lbl)
             else:
                 if lbl:
                     lbl.hide()
@@ -840,22 +892,23 @@ class App:
             font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
         ).pack(anchor='w', pady=(0, 4), padx=12)
 
-        # 宣战连点（OCR 判定 + 回车确认）section
+        # 宣战连点（预连点 → OCR 判定 → 回车确认）section
         declare_cfg = self.cfg.get_settings().get('declare_clicker', {})
 
         tk.Label(
-            scroll_frame, text='宣战连点（OCR 判定 + 弹框出现后自动按回车确认）',
+            scroll_frame, text='宣战连点（预连点 + OCR 判定 + 弹框出现后自动按回车确认）',
             bg='#16162a', fg='#e8e8f0',
             font=('Microsoft YaHei', 11, 'bold')
         ).pack(anchor='w', pady=(12, 2), padx=12)
 
         tk.Label(
             scroll_frame,
-            text='鼠标放到「确认宣战」按钮上按开始热键即可：程序当场用 OCR 确认读到'
-                 '「确认宣战」，并在按钮上方圈出一条检测带；连点过程中只盯这条带，'
-                 '按钮上方出现新画面时再用 OCR 读一次——确认读到「是否要确认宣战」'
-                 '才算是弹框，随即停止连点、直接发送回车（游戏里回车等价于点「是」），'
-                 '最后复核一次是否成功，然后结束。',
+            text='鼠标放到入口按钮上按开始热键即可（入口按钮和宣战框里的「确认宣战」'
+                 '在屏幕同一位置，中途不用挪鼠标）。程序先在当前位置持续点击；'
+                 '活动到时间后这一下点开宣战框，OCR 读到完整「确认宣战」就转为'
+                 '只有读到才点；按钮上方出现确认弹框（读到「是否要确认宣战」）就'
+                 '停止点击、直接发送回车（游戏里回车等价于点「是」），最后复核一次'
+                 '是否成功，然后结束。运行期间屏幕上的点位标记会自动隐藏，结束后恢复。',
             bg='#16162a', fg='#a0a0b8',
             font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
         ).pack(anchor='w', pady=(0, 4), padx=12)
@@ -870,10 +923,6 @@ class App:
         dc_roi = make_text_row(
             '按钮取样框(宽x高)：',
             f"{declare_cfg.get('roi_w', 150)}x{declare_cfg.get('roi_h', 44)}"
-        )
-        dc_roi_auto = make_text_row(
-            '取样框自适应(开/关)：',
-            '关' if declare_cfg.get('roi_auto') is False else '开'
         )
         dc_ocr_judge = make_text_row(
             'OCR 每帧判定(开/关)：',
@@ -930,11 +979,29 @@ class App:
         ).pack(anchor='w', pady=(0, 4), padx=12)
         tk.Label(
             scroll_frame,
-            text='※ OCR 每帧判定（推荐开启，需 pip install rapidocr_onnxruntime）：每帧'
-                 '直接读按钮文字，读到目标词才点击、读到成功词（如「取消宣战」/「已宣战」）'
-                 '立即停止、读不清跳过不点（连续 4 次失败停止）；未装 OCR 时自动退回'
-                 '形状比对。取样框自适应（OCR 开启时生效）会从 110x30 逐级放大，'
-                 '找到能完整读到文字且有余量的尺寸，不同电脑无需手动调。',
+            text='※ 预连点阶段（需 OCR 每帧判定）：这一步读到什么都会照常点击——活动没到'
+                 '时间时入口按钮点了没反应，到时间后这一下就点开宣战框。只有读到成功词'
+                 '（如「取消宣战」/「已宣战」，说明已经宣战过，再点就危险了）才立即停止；'
+                 '读到「取消」这类否决词、或读不清，则跳过不点（连续 4 次停止）。'
+                 '读到完整「确认宣战」即说明宣战框已弹出，转入确认阶段——所以'
+                 '「OCR 目标词」的第一项要填按钮的完整文字。',
+            bg='#16162a', fg='#5f5f78',
+            font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
+        ).pack(anchor='w', pady=(0, 4), padx=12)
+        tk.Label(
+            scroll_frame,
+            text='※ 确认阶段同样靠 OCR 每帧判定：读到目标词才点击、读到成功词立即停止、'
+                 '读不清跳过不点（连续 4 次停止）；未装 OCR 时自动退回形状比对，'
+                 '但形状认不出宣战框何时弹出，只能在宣战框已打开、鼠标停在'
+                 '「确认宣战」上时启动（没有预连点阶段）。',
+            bg='#16162a', fg='#5f5f78',
+            font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
+        ).pack(anchor='w', pady=(0, 4), padx=12)
+        tk.Label(
+            scroll_frame,
+            text='※ 按钮取样框是读点位文字的范围，默认 150x44（约为按钮文字的两倍大）。'
+                 '文字顶到框边（可能把「确认宣战」截断）时会自动沿 196x54 → 440x116 '
+                 '逐级放大，所以 2K/4K、高缩放下一般不用手动调；填得过小会把文字截断。',
             bg='#16162a', fg='#5f5f78',
             font=('Microsoft YaHei', 8), wraplength=380, justify=tk.LEFT
         ).pack(anchor='w', pady=(0, 4), padx=12)
@@ -1008,8 +1075,6 @@ class App:
 
                 band_w = band_size(band_parts, 0, 200, 0.52)
                 band_h = band_size(band_parts, 1, 120, 0.42)
-                dc_roi_auto_on = (dc_roi_auto.get().strip().lower()
-                                  not in ('关', 'off', 'false', '0', 'no', ''))
                 dc_ocr_judge_on = (dc_ocr_judge.get().strip().lower()
                                    not in ('关', 'off', 'false', '0', 'no', ''))
                 dc_ocr_target = [s.strip() for s in
@@ -1028,16 +1093,16 @@ class App:
                     'band_h': band_h,
                     'roi_w': droi_w,
                     'roi_h': droi_h,
-                    'roi_auto': dc_roi_auto_on,
                     'ocr_judge': dc_ocr_judge_on,
                     'ocr_target': dc_ocr_target or ['确认宣战', '宣战'],
                     'ocr_success': dc_ocr_success or ['取消宣战', '已宣战', '宣战成功'],
                     'ocr_dialog': dc_ocr_dialog_kw or ['是否要确认宣战', '是否确认宣战'],
                     'enter_retry': max(1, int(dc_retry.get().strip() or '3')),
                 })
-                # 老版本遗留字段，统一清掉
+                # 老版本遗留字段，统一清掉（roi_auto：宣战连点改为两阶段后不再在启动时
+                # 自适应取样框，文字顶边时才逐级放大）
                 for _k in ('sample_a_key', 'sample_b_key', 'stop_key', 'mode',
-                           'patch_threshold', 'baseline_a', 'baseline_b'):
+                           'patch_threshold', 'baseline_a', 'baseline_b', 'roi_auto'):
                     new_declare.pop(_k, None)
             except (ValueError, IndexError):
                 messagebox.showwarning(
